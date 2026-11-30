@@ -1,10 +1,15 @@
-import { desktopSection, hasLibraryIndex, hasNotesIndex, libraryTree } from '../desktopLayout';
+import { desktopSection, hasLibraryIndex, hasNotesIndex, isStudyRoute, libraryTree } from '../desktopLayout';
 
 describe('Navegación de escritorio', () => {
   test('conserva la biblioteca en el editor y retira el índice durante el estudio', () => {
     expect(hasLibraryIndex('/mazos/12/tarjeta')).toBe(true);
     expect(hasLibraryIndex('/mazos/12/estudiar')).toBe(false);
     expect(hasLibraryIndex('/mazos/debiles/estudiar')).toBe(false);
+    expect(isStudyRoute('/repaso')).toBe(true);
+    expect(isStudyRoute('/mazos/12/estudiar')).toBe(true);
+    expect(isStudyRoute('/mazos/debiles/estudiar')).toBe(true);
+    expect(isStudyRoute('/mazos/12')).toBe(false);
+    expect(isStudyRoute('/')).toBe(false);
     expect(desktopSection('/notas')).toBe('notas');
     expect(desktopSection('/notas/12')).toBe('notas');
     expect(hasNotesIndex('/notas')).toBe(true);

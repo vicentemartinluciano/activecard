@@ -106,6 +106,10 @@ test('Biblioteca alterna raíz y todos los mazos y busca contenido anidado', asy
   const folders = [{ id: 8, name: 'Operaciones' }];
   const decks = [{ id: 1, name: 'Suelto', folder_id: null }, { id: 2, name: 'Unidad 1', folder_id: 8 }];
   await act(async () => { screen = create(<LibraryContent folders={folders} decks={decks} />); });
+  const initialJson = JSON.stringify(screen.toJSON());
+  expect(initialJson).not.toContain('mazo directo');
+  expect(initialJson).not.toContain('mazos directos');
+  expect(initialJson).not.toContain('1 carpeta');
   expect(screen.root.findAllByType('deck-item').map((r) => r.props.deck.id)).toEqual([1]);
   await act(async () => button('Filtros').props.onPress());
   await act(async () => screen.root.findAllByType('Chip').find((c) => c.props.label === 'Todos los mazos').props.onPress());

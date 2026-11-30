@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { createDeck } from '../db/decks';
 import { createFolder, listFolders } from '../db/folders';
+import { playStudySound } from '../lib/studySounds';
 import { spacing, type, colors } from '../theme';
 import ActionSheet from './ActionSheet';
 import FolderPicker from './FolderPicker';
@@ -36,6 +37,7 @@ export default function CreationSheet({ kind, folderId = null, onClose }) {
         onClose(); router.push({ pathname: '/crear/ia', params: { folderId: destination ?? 'root' } });
       } else {
         const id = selectedStep === 'carpeta' ? await createFolder(name, destination) : await createDeck(name, destination);
+        playStudySound('create');
         onClose(); router.push(selectedStep === 'carpeta' ? `/carpetas/${id}` : `/mazos/${id}`);
       }
     } catch (e) { if (selectedStep === 'ia') setStep('ia'); setError(e.message || 'No pudimos crear el contenido. Intentá de nuevo.'); }

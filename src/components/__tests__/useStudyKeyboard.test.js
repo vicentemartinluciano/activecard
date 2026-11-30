@@ -13,9 +13,10 @@ let screen;
 let previousOS;
 const flip = jest.fn();
 const grade = jest.fn().mockResolvedValue(undefined);
+const toggleFullscreen = jest.fn();
 
 function StudyKeyboard() {
-  useStudyKeyboard({ enabled: true, flipped: true, flip, grade });
+  useStudyKeyboard({ enabled: true, flipped: true, flip, grade, toggleFullscreen });
   return null;
 }
 
@@ -68,4 +69,22 @@ test('Espacio y las flechas funcionan con el foco en la cara accesible', async (
   });
   expect(flip).toHaveBeenCalledTimes(1);
   expect(grade).toHaveBeenCalledWith('good');
+});
+
+test('F alterna pantalla completa en estudio y respeta inputs o controles', async () => {
+  const area = document.createElement('div');
+  const input = document.createElement('input');
+  const button = document.createElement('button');
+  document.body.append(area, input, button);
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', bubbles: true }));
+  });
+  expect(toggleFullscreen).not.toHaveBeenCalled();
+
+  await act(async () => {
+    area.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
+    area.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', bubbles: true }));
+  });
+  expect(toggleFullscreen).toHaveBeenCalledTimes(2);
 });

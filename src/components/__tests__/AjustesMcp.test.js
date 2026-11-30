@@ -8,7 +8,9 @@ const mockClipboardWrite = jest.fn().mockResolvedValue(undefined);
 let mockSyncUser = null;
 
 const mockLoadStudySoundsEnabled = jest.fn().mockResolvedValue(true);
+const mockLoadStudySoundSettings = jest.fn().mockResolvedValue({ enabled: true, volume: "normal" });
 const mockSetStudySoundsEnabled = jest.fn(async (val) => Boolean(val));
+const mockSetStudySoundVolume = jest.fn(async (vol) => vol);
 const mockPlayStudySound = jest.fn().mockReturnValue(true);
 
 jest.mock("react-native", () => {
@@ -48,7 +50,6 @@ jest.mock("../Collapsible", () => {
 });
 jest.mock("../PercentSlider", () => () => null);
 jest.mock("../Stagger", () => ({ children }) => children);
-jest.mock("../StudySoundHost", () => (props) => require("react").createElement("StudySoundHost", props));
 jest.mock("../ActionSheet", () => () => null);
 jest.mock("../useSyncRefresh", () => ({ useSyncRefresh: () => {} }));
 jest.mock("../ui", () => {
@@ -56,6 +57,7 @@ jest.mock("../ui", () => {
   return {
     Screen: ({ children }) => react.createElement("Screen", null, children),
     Card: ({ children }) => react.createElement("Card", null, children),
+    Chip: (props) => react.createElement("Chip", props),
     Field: (props) => react.createElement("Field", props),
     Button: (props) => react.createElement("Button", props),
     confirmAsync: jest.fn(),
@@ -93,8 +95,11 @@ jest.mock("../../lib/notifications", () => ({
   updateReviewReminderEnabled: jest.fn(),
 }));
 jest.mock("../../lib/studySounds", () => ({
+  DEFAULT_SOUND_VOLUME: "normal",
   loadStudySoundsEnabled: (...args) => mockLoadStudySoundsEnabled(...args),
+  loadStudySoundSettings: (...args) => mockLoadStudySoundSettings(...args),
   setStudySoundsEnabled: (...args) => mockSetStudySoundsEnabled(...args),
+  setStudySoundVolume: (...args) => mockSetStudySoundVolume(...args),
   playStudySound: (...args) => mockPlayStudySound(...args),
 }));
 
@@ -151,14 +156,18 @@ describe("Ajustes: Sonidos de estudio y Conexión MCP", () => {
       });
       expect(mockSetStudySoundsEnabled).toHaveBeenCalledWith(false);
 
-      const testSoundBtn = screen.root.findByProps({ label: "Probar sonido" });
+      const loudChip = screen.root.findByProps({ label: "Alto" });
       await act(async () => {
-        testSoundBtn.props.onPress();
+        await loudChip.props.onPress();
       });
-      expect(mockPlayStudySound).toHaveBeenCalledWith("good", { force: true });
+      expect(mockSetStudySoundVolume).toHaveBeenCalledWith("loud");
+      expect(mockPlayStudySound).toHaveBeenCalledWith("good", { force: true, volume: "loud" });
 
-      const host = screen.root.findByType("StudySoundHost");
-      expect(host.props.forceMount).toBe(true);
+      const flipPreviewChip = screen.root.findByProps({ label: "Girar" });
+      await act(async () => {
+        flipPreviewChip.props.onPress();
+      });
+      expect(mockPlayStudySound).toHaveBeenCalledWith("flip", { force: true, volume: "loud" });
     } finally {
       await act(async () => screen?.unmount());
     }

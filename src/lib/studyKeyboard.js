@@ -1,6 +1,7 @@
 export function studyKeyAction(event) {
   if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return null;
   if (event.key === ' ') return 'flip';
+  if (event.key === 'f' || event.key === 'F') return 'fullscreen';
   return ({ '1': 'again', ArrowLeft: 'again', '2': 'hard', ArrowUp: 'hard', '3': 'good', ArrowRight: 'good' })[event.key] || null;
 }
 

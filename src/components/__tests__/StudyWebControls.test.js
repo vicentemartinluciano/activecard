@@ -81,12 +81,14 @@ test('la superficie accesible no anida botones y Espacio gira una sola vez', asy
   const face = container.querySelector('[data-study-flip]');
   expect(face.getAttribute('role')).toBe('button');
   expect(container.querySelector('button button')).toBeNull();
+  expect(face.textContent).toBe('Pregunta de prueba 1');
+  expect(container.querySelector('[data-hide-scrollbar="true"]')).not.toBeNull();
   await act(async () => face.focus());
   await key(face, ' ');
-  expect(container.textContent).toContain('Respuesta de prueba');
+  expect(face.textContent).toBe('Respuesta de prueba 1');
   expect(flip).toHaveBeenCalledTimes(1);
   await key(face, ' ');
-  expect(container.textContent).toContain('Pregunta de prueba');
+  expect(face.textContent).toBe('Pregunta de prueba 1');
   expect(flip).toHaveBeenCalledTimes(2);
 });
 

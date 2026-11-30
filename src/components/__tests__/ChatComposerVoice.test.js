@@ -3,6 +3,9 @@ import { act, create } from "react-test-renderer";
 import ChatAuditor, { isGymSendShortcut } from "../ChatAuditor";
 import StarField from "../StarField";
 
+let mockPlatformOs = "web";
+let mockInsetsTop = 0;
+
 jest.mock("react-native", () => {
   const react = require("react");
   const StyleSheet = {
@@ -24,7 +27,12 @@ jest.mock("react-native", () => {
   }
   const noopAnim = () => ({ start: (cb) => cb?.({ finished: true }), stop: () => {} });
   return {
-    Platform: { OS: "web", select: (values) => values.web ?? values.default },
+    Platform: {
+      get OS() {
+        return mockPlatformOs;
+      },
+      select: (values) => values[mockPlatformOs] ?? values.default,
+    },
     StyleSheet,
     Animated: {
       Value: AnimatedValue,
@@ -34,7 +42,7 @@ jest.mock("react-native", () => {
       parallel: noopAnim,
     },
     useWindowDimensions: () => ({ width: 1024, height: 768 }),
-    Keyboard: { addListener: () => ({ remove: () => {} }) },
+    Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: () => {} },
     KeyboardAvoidingView: ({ children, ...props }) => react.createElement("KeyboardAvoidingView", props, children),
     View: ({ children, ...props }) => react.createElement("View", props, children),
     Text: ({ children, ...props }) => react.createElement("Text", props, children),
@@ -46,7 +54,7 @@ jest.mock("react-native", () => {
 });
 
 jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 16, left: 0 }),
+  useSafeAreaInsets: () => ({ top: mockInsetsTop, right: 0, bottom: 16, left: 0 }),
 }));
 
 jest.mock("expo-router", () => ({
@@ -158,6 +166,26 @@ describe("Gimnasio limpio, StarField estático y atajos del composer", () => {
       mockVoiceActive = false;
       await act(async () => {
         voiceTree?.unmount();
+      });
+    }
+  });
+
+  test("en Android usa KeyboardAvoidingView con behavior padding y offset igual a insets.top", async () => {
+    mockPlatformOs = "android";
+    mockInsetsTop = 28;
+    let androidTree;
+    try {
+      await act(async () => {
+        androidTree = create(<ChatAuditor root />);
+      });
+      const kav = androidTree.root.findByType("KeyboardAvoidingView");
+      expect(kav.props.behavior).toBe("padding");
+      expect(kav.props.keyboardVerticalOffset).toBe(28);
+    } finally {
+      mockPlatformOs = "web";
+      mockInsetsTop = 0;
+      await act(async () => {
+        androidTree?.unmount();
       });
     }
   });

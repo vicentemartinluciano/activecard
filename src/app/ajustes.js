@@ -8,9 +8,8 @@ import { useCloudSync } from "../components/CloudSyncProvider";
 import Collapsible from "../components/Collapsible";
 import PercentSlider from "../components/PercentSlider";
 import Stagger from "../components/Stagger";
-import StudySoundHost from "../components/StudySoundHost";
 import { useSyncRefresh } from "../components/useSyncRefresh";
-import { Button, Card, confirmAsync, Field, Screen } from "../components/ui";
+import { Button, Card, Chip, confirmAsync, Field, Screen } from "../components/ui";
 import { listDecks, updateDeckPriority } from "../db/decks";
 import { DEFAULT_LIMITS, getDailyLimits } from "../db/reviewQueue";
 import { getSetting, setSetting } from "../db/settings";
@@ -31,8 +30,29 @@ import {
   syncReviewReminder,
   updateReviewReminderEnabled,
 } from "../lib/notifications";
-import { loadStudySoundsEnabled, playStudySound, setStudySoundsEnabled } from "../lib/studySounds";
+import {
+  DEFAULT_SOUND_VOLUME,
+  loadStudySoundSettings,
+  playStudySound,
+  setStudySoundsEnabled,
+  setStudySoundVolume,
+} from "../lib/studySounds";
 import { colors, font, radius, spacing, type } from "../theme";
+
+const SOUND_VOLUME_OPTIONS = [
+  ["subtle", "Sutil"],
+  ["normal", "Normal"],
+  ["loud", "Alto"],
+];
+
+const SOUND_PREVIEW_OPTIONS = [
+  ["flip", "Girar"],
+  ["good", "La sabía"],
+  ["hard", "Más o menos"],
+  ["again", "No sabía"],
+  ["undo", "Deshacer"],
+  ["complete", "Completada"],
+];
 
 const MCP_CLI_COMMANDS = "npm run mcp:build\nnpm run mcp:login\nnpm run mcp:status";
 const MCP_CONFIG_SNIPPET = JSON.stringify(
@@ -71,6 +91,7 @@ export default function Ajustes() {
   const [reminderTime, setReminderTime] = useState(DEFAULT_REMINDER.time);
   const [reminderStatus, setReminderStatus] = useState(null);
   const [soundsEnabled, setSoundsEnabled] = useState(true);
+  const [soundVolume, setSoundVolume] = useState(DEFAULT_SOUND_VOLUME);
   const [mcpCopyStatus, setMcpCopyStatus] = useState(null);
   const copyTimerRef = useRef(null);
 
@@ -85,7 +106,9 @@ export default function Ajustes() {
     setLimits(await getDailyLimits());
     setUserName(await getSetting("userName", "Martín"));
     setLastAuto(await getSetting("lastAutoBackup", null));
-    setSoundsEnabled(await loadStudySoundsEnabled());
+    const soundSettings = await loadStudySoundSettings();
+    setSoundsEnabled(soundSettings.enabled);
+    setSoundVolume(soundSettings.volume);
     setOpenAIKeyInput(getOpenAIKey() || "");
     setNotionTokenInput(getNotionToken() || "");
     if (Platform.OS !== "web") {
@@ -184,6 +207,15 @@ export default function Ajustes() {
     const saved = await setStudySoundsEnabled(next);
     setSoundsEnabled(saved);
   };
+
+  const changeSoundVolume = async (level) => {
+    setSoundVolume(level);
+    const saved = await setStudySoundVolume(level);
+    setSoundVolume(saved);
+    playStudySound("good", { force: true, volume: saved });
+  };
+
+  const soundVolumeLabel = SOUND_VOLUME_OPTIONS.find(([key]) => key === soundVolume)?.[1] || "Normal";
 
   const copyOrShareMcpConfig = async () => {
     try {
@@ -423,14 +455,14 @@ export default function Ajustes() {
 
         <Collapsible
           icon="volume-2"
-          title="Sonidos de estudio"
-          summary={soundsEnabled ? "Activados · tonos suaves" : "Silenciados"}
+          title="Sonidos"
+          summary={soundsEnabled ? `Activados · ${soundVolumeLabel}` : "Silenciados"}
         >
           <View style={styles.reminderToggle}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={type.body}>Feedback auditivo al estudiar</Text>
+              <Text style={type.body}>Feedback auditivo</Text>
               <Text style={type.small}>
-                Tonos suaves al girar la tarjeta, calificar (Bien, Más o menos, No la sabía) y completar la sesión.
+                Tonos cálidos y táctiles al girar, calificar, deshacer y completar creaciones o repasos.
               </Text>
             </View>
             <Switch
@@ -441,10 +473,31 @@ export default function Ajustes() {
               thumbColor={soundsEnabled ? colors.accentText : colors.textMuted}
             />
           </View>
-          <Button
-            label="Probar sonido"
-            onPress={() => playStudySound("good", { force: true })}
-          />
+          <View style={styles.soundGroup}>
+            <Text style={type.small}>Volumen</Text>
+            <View style={styles.soundChipsRow}>
+              {SOUND_VOLUME_OPTIONS.map(([key, label]) => (
+                <Chip
+                  key={key}
+                  label={label}
+                  active={soundVolume === key}
+                  onPress={() => changeSoundVolume(key)}
+                />
+              ))}
+            </View>
+          </View>
+          <View style={styles.soundGroup}>
+            <Text style={type.small}>Probar cada sonido</Text>
+            <View style={styles.soundChipsRow}>
+              {SOUND_PREVIEW_OPTIONS.map(([kind, label]) => (
+                <Chip
+                  key={kind}
+                  label={label}
+                  onPress={() => playStudySound(kind, { force: true, volume: soundVolume })}
+                />
+              ))}
+            </View>
+          </View>
         </Collapsible>
 
         <Collapsible
@@ -659,7 +712,6 @@ export default function Ajustes() {
         />
         <Button label="Exportar sin archivos" kind="ghost" onPress={() => finishExport([])} />
       </ActionSheet>
-      <StudySoundHost forceMount />
     </Screen>
   );
 }
@@ -693,6 +745,14 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     alignItems: "center",
     gap: spacing.sm,
+  },
+  soundGroup: {
+    gap: spacing.xs,
+  },
+  soundChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.xs,
   },
   selectAll: {
     alignSelf: "flex-end",

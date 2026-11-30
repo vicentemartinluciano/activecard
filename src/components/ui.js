@@ -295,11 +295,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.cardBorder,
     borderRadius: radius.sm,
-    paddingVertical: 11,
+    paddingVertical: 10,
     paddingHorizontal: spacing.md,
     alignItems: "center",
     justifyContent: "center",
-    ...(Platform.OS === 'web' ? { borderRadius: 10, paddingVertical: 12, paddingHorizontal: 20, minHeight: 44 } : {}),
+    ...(Platform.OS === 'web' ? { borderRadius: 10, paddingVertical: 10, paddingHorizontal: 20, minHeight: 44 } : {}),
   },
   buttonDefaultHover: {
     backgroundColor: colors.surfaceHigh,
@@ -345,6 +345,9 @@ const styles = StyleSheet.create({
   },
   buttonLabel: {
     fontSize: 15,
+    lineHeight: 20,
+    textAlign: "center",
+    textAlignVertical: "center",
     ...font(600),
     color: colors.text,
   },
@@ -355,6 +358,7 @@ const styles = StyleSheet.create({
   },
   buttonLgLabel: {
     fontSize: 16,
+    lineHeight: 22,
     ...font(700),
     letterSpacing: 0.4,
   },
@@ -369,6 +373,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: spacing.sm + 4,
     fontSize: 16,
+    lineHeight: 20,
+    textAlignVertical: "center",
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}),
   },
   fieldFocused: {
@@ -403,6 +409,7 @@ const styles = StyleSheet.create({
   pill: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 5,
     borderRadius: radius.pill,
     backgroundColor: colors.pillBg,
@@ -418,10 +425,13 @@ const styles = StyleSheet.create({
   },
   pillLabel: {
     fontSize: 12,
+    lineHeight: 16,
+    textAlignVertical: "center",
     ...font(600),
   },
   chip: {
     minHeight: control.minHeight,
+    alignItems: "center",
     justifyContent: "center",
     borderRadius: radius.pill,
     borderWidth: 1,
@@ -441,6 +451,8 @@ const styles = StyleSheet.create({
   chipLabel: {
     fontSize: 14,
     lineHeight: 20,
+    textAlign: "center",
+    textAlignVertical: "center",
     ...font(400),
     color: colors.textMuted,
   },

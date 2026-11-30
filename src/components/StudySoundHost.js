@@ -38,9 +38,9 @@ export default function StudySoundHost({ forceMount = false } = {}) {
 
   useEffect(() => {
     if (!shouldMount) return undefined;
-    return registerStudySoundBridge((kind) => {
+    return registerStudySoundBridge((kind, volume) => {
       webRef.current?.injectJavaScript(
-        `window.__acPlaySound && window.__acPlaySound(${JSON.stringify(kind)}); true;`
+        `window.__acPlaySound && window.__acPlaySound(${JSON.stringify(kind)}, ${JSON.stringify(volume)}); true;`
       );
     });
   }, [shouldMount]);
@@ -57,6 +57,9 @@ export default function StudySoundHost({ forceMount = false } = {}) {
         allowsInlineMediaPlayback
         scrollEnabled={false}
         setSupportMultipleWindows={false}
+        onLoadEnd={() => {
+          webRef.current?.injectJavaScript("window.__acWarmAudio && window.__acWarmAudio(); true;");
+        }}
         style={styles.hiddenWeb}
       />
     </View>

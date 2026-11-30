@@ -11,9 +11,9 @@ import FlipCard from "../../../components/FlipCard";
 import ProgressBar from "../../../components/ProgressBar";
 import ReferenceNotesSheet from "../../../components/ReferenceNotesSheet";
 import Skeleton from "../../../components/Skeleton";
-import StudySoundHost from "../../../components/StudySoundHost";
 import SwipeCard from "../../../components/SwipeCard";
 import useDeckReferenceNotes from "../../../components/useDeckReferenceNotes";
+import useStudyFullscreen from "../../../components/useStudyFullscreen";
 import useStudyKeyboard from "../../../components/useStudyKeyboard";
 import { useSyncRefresh } from "../../../components/useSyncRefresh";
 import { Button, EmptyState, Pill, Screen } from "../../../components/ui";
@@ -21,7 +21,6 @@ import { getCard, listCardsByDeck, reviewCard, setCardStarred, snapshotFsrs, und
 import { listDeckCardsNotReviewedToday } from "../../../db/progress";
 import { listWeakCards } from "../../../db/stats";
 import { syncReviewReminder } from "../../../lib/notifications";
-import { previewIntervals } from "../../../lib/scheduler";
 import { buildFailedRound, shuffle } from "../../../lib/studySession";
 import { loadStudySoundsEnabled, playStudySound } from "../../../lib/studySounds";
 import {
@@ -31,10 +30,8 @@ import {
   gradients,
   layout,
   radius,
-  ratingBorders,
   ratingColors,
   spacing,
-  tabular,
   type,
 } from "../../../theme";
 
@@ -170,6 +167,7 @@ export default function Estudiar() {
     const last = history[history.length - 1];
     if (!last) return;
     await undoReview(last.cardId, last.prev, last.logId);
+    playStudySound("undo");
     setHistory((h) => h.slice(0, -1));
     setCounts((c) => ({ ...c, [last.rating]: c[last.rating] - 1 }));
     if (last.rating === "again") {
@@ -202,6 +200,7 @@ export default function Estudiar() {
   const toggleStar = async (card) => {
     const v = card.starred ? 0 : 1;
     await setCardStarred(card.id, v);
+    if (v === 1) playStudySound("star");
     setRound((r) => r.map((c) => (c.id === card.id ? { ...c, starred: v } : c)));
   };
 
@@ -248,7 +247,15 @@ export default function Estudiar() {
   const sessionComplete = status === "studying" && round.length > 0 && index >= round.length;
   const activeCard = status === "studying" && index < round.length ? round[index] : null;
   const referenceNotes = useDeckReferenceNotes(activeCard?.deck_id || (!esDebiles && deckId ? deckId : null), notesRefreshKey);
-  const keyboardError = useStudyKeyboard({ enabled: status === 'studying' && phase === 'card' && !sessionComplete && !referenceOpen && index < round.length, flipped, flip: () => { playStudySound("flip"); setFlipped((value) => !value); }, grade: (rating) => swipeRef.current?.swipe(rating), isBusy: () => swipeRef.current?.isBusy() });
+  const fullscreen = useStudyFullscreen();
+  const keyboardError = useStudyKeyboard({
+    enabled: status === 'studying' && phase === 'card' && !sessionComplete && !referenceOpen && index < round.length,
+    flipped,
+    flip: () => { playStudySound("flip"); setFlipped((value) => !value); },
+    grade: (rating) => swipeRef.current?.swipe(rating),
+    isBusy: () => swipeRef.current?.isBusy(),
+    toggleFullscreen: fullscreen.supported ? fullscreen.toggleFullscreen : undefined,
+  });
   useEffect(() => {
     if (!sessionComplete) return;
     syncReviewReminder().catch(() => {});
@@ -260,10 +267,6 @@ export default function Estudiar() {
         <Stack.Screen options={{ title: "Estudiar" }} />
         <Skeleton height={8} style={{ borderRadius: 999, marginBottom: spacing.md }} />
         <Skeleton style={{ flex: 1, marginVertical: spacing.sm }} />
-        <View style={styles.actions}>
-          <Skeleton height={48} style={{ flex: 1 }} />
-          <Skeleton height={48} style={{ flex: 1 }} />
-        </View>
       </Screen>
     );
   }
@@ -326,28 +329,45 @@ export default function Estudiar() {
         </View>
         {hasReviews ? <ConfettiOverlay /> : null}
         {hasReviews ? <SummaryHaptic /> : null}
-        <StudySoundHost />
       </Screen>
     );
   }
 
   const card = round[index];
-  const intervals = previewIntervals(card);
 
   if (phase === "gym") return (
     <Screen safeTop><Stack.Screen options={{ headerShown: false }} /><ChatAuditor card={card} onDone={next} /></Screen>
   );
 
   return (
-    <Screen safeTop background={<StarField />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.sm, paddingBottom: spacing.sm }}>
+    <Screen safeTop background={<StarField />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.sm, paddingBottom: spacing.md }}>
       <Stack.Screen options={{ title: "", headerShown: false }} />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Volver" onPress={goBack} style={{ padding: 10 }}><Feather name="arrow-left" size={22} color={colors.text} /></Pressable>
-      <ProgressBar
-        pct={(index / round.length) * 100}
-        gradient={gradients.progress}
-        style={{ flex: 1 }}
-      />
+      <View style={styles.topRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Volver" onPress={goBack} style={styles.topIconBtn}><Feather name="arrow-left" size={22} color={colors.text} /></Pressable>
+        <ProgressBar
+          pct={(index / round.length) * 100}
+          gradient={gradients.progress}
+          style={{ flex: 1 }}
+        />
+        {fullscreen.supported ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={fullscreen.isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
+            accessibilityState={{ selected: fullscreen.isFullscreen }}
+            onPress={fullscreen.toggleFullscreen}
+            style={({ pressed, hovered }) => [
+              styles.topIconBtn,
+              hovered && styles.topIconHover,
+              pressed && { opacity: 0.7 },
+            ]}
+          >
+            <Feather
+              name={fullscreen.isFullscreen ? "minimize-2" : "maximize-2"}
+              size={18}
+              color={fullscreen.isFullscreen ? colors.accentText : colors.textMuted}
+            />
+          </Pressable>
+        ) : null}
       </View>
       <View style={styles.progressRow}>
         <Text style={styles.progress} numberOfLines={1}>
@@ -394,51 +414,24 @@ export default function Estudiar() {
             onToggleStar={() => toggleStar(card)}
             onEdit={() => editCard(card)}
             gymArmed={gymArmed}
-            onToggleGym={() => setGymArmed((value) => !value)}
+            onToggleGym={() => {
+              setGymArmed((value) => {
+                if (!value) playStudySound("gym");
+                return !value;
+              });
+            }}
           />
         </SwipeCard>
       </View>
 
-      <View style={styles.grade}>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="No la recordé"
-          onPress={() => Platform.OS === "web" ? swipeRef.current?.swipe("again").catch(() => {}) : grade("again")}
-          style={({ pressed }) => [styles.gradeItem, pressed && { opacity: 0.7 }]}
-        >
-          <View style={[styles.circle, styles.circleNo]}>
-            <Feather name="x" size={26} color={ratingColors.again} />
-          </View>
-          <Text style={styles.gradeLabel}>No sabía</Text>
-          <Text style={styles.gradeInterval}>{intervals.again}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="Más o menos"
-          onPress={() => Platform.OS === "web" ? swipeRef.current?.swipe("hard").catch(() => {}) : grade("hard")}
-          style={({ pressed }) => [styles.gradeItem, pressed && { opacity: 0.7 }]}
-        >
-          <View style={[styles.circle, styles.circleMid]}>
-            <Feather name="minus" size={26} color={ratingColors.hard} />
-          </View>
-          <Text style={styles.gradeLabel}>Más o menos</Text>
-          <Text style={styles.gradeInterval}>{intervals.hard}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="La recordé"
-          onPress={() => Platform.OS === "web" ? swipeRef.current?.swipe("good").catch(() => {}) : grade("good")}
-          style={({ pressed }) => [styles.gradeItem, pressed && { opacity: 0.7 }]}
-        >
-          <View style={[styles.circle, styles.circleYes]}>
-            <Feather name="check" size={26} color={ratingColors.good} />
-          </View>
-          <Text style={styles.gradeLabel}>La sabía</Text>
-          <Text style={styles.gradeInterval}>{intervals.good}</Text>
-        </Pressable>
-      </View>
       {flipped && (card.lapses || 0) >= 3 && !gymArmed ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Armar Gimnasio para reformular esta tarjeta con fallos"
-          onPress={() => setGymArmed(true)}
+          onPress={() => {
+            playStudySound("gym");
+            setGymArmed(true);
+          }}
           style={({ pressed }) => [styles.leechHint, pressed && { opacity: 0.75 }]}
         >
           <Feather name="zap" size={14} color="#C9A8FF" />
@@ -460,7 +453,6 @@ export default function Estudiar() {
           router.push(`/notas/${noteId}`);
         }}
       />
-      <StudySoundHost />
     </Screen>
   );
 }
@@ -470,6 +462,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: spacing.md,
+  },
+  topRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  topIconBtn: {
+    padding: 10,
+    borderRadius: radius.pill,
+  },
+  topIconHover: {
+    backgroundColor: colors.surfaceHigh,
   },
   progressRow: {
     flexDirection: "row",
@@ -489,33 +493,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  actions: {
-    flexDirection: "row",
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-  },
-  grade: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: 20,
-    marginTop: spacing.md,
-  },
-  gradeItem: {
-    alignItems: "center",
-    gap: 6,
-    minWidth: 76,
-  },
-  gradeLabel: {
-    fontSize: 12,
-    color: colors.textMuted,
-    ...font(600),
-  },
-  gradeInterval: {
-    fontSize: 11,
-    color: colors.textMuted,
-    opacity: 0.75,
-    ...tabular,
-  },
   leechHint: {
     flexDirection: "row",
     alignItems: "center",
@@ -534,24 +511,6 @@ const styles = StyleSheet.create({
     color: "#C9A8FF",
     ...font(600),
     flexShrink: 1,
-  },
-  circle: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceHigh,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  circleNo: {
-    borderColor: ratingBorders.again,
-  },
-  circleMid: {
-    borderColor: ratingBorders.hard,
-  },
-  circleYes: {
-    borderColor: ratingBorders.good,
   },
   summaryNeon: {
     alignSelf: "stretch",

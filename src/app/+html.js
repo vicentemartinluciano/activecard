@@ -11,6 +11,8 @@ const CSS = `
   *::-webkit-scrollbar-track { background: transparent; }
   *::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 999px; }
   *::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+  [data-hide-scrollbar="true"] { scrollbar-width: none; -ms-overflow-style: none; }
+  [data-hide-scrollbar="true"]::-webkit-scrollbar { display: none; width: 0; height: 0; }
   [role="button"], button, input, textarea {
     transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
       border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),

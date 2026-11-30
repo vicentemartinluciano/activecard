@@ -12,6 +12,7 @@ import { createDeck, listDecks } from "../../db/decks";
 import { listFolders } from "../../db/folders";
 import FolderPicker from "../../components/FolderPicker";
 import { hasRichContent } from "../../lib/richtext";
+import { playStudySound } from "../../lib/studySounds";
 import {
   DRAFT_KEY,
   clearDraft,
@@ -191,6 +192,7 @@ export default function Preseleccion() {
         }
       }
       await clearDraft();
+      playStudySound("create");
       const parentId = createNewDeck ? folderId : decks.find((d) => d.id === targetId)?.folder_id;
       router.dismissTo(parentId == null ? '/biblioteca' : `/carpetas/${parentId}`);
       router.push(`/mazos/${targetId}`);

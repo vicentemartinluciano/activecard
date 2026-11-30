@@ -47,16 +47,13 @@ export default function LibraryContent({ folders, decks, cards = [], tags = [], 
     ...result.cards.map((item) => ({ key: `card-${item.id}`, kind: 'card', item })),
   ];
   const empty = !result.folders.length && !result.decks.length && !result.cards.length;
-  const directDecks = decks.filter((d) => (d.folder_id ?? null) === folderId).length;
-  const children = folders.filter((f) => (f.parent_id ?? null) === folderId).length;
   const title = folder?.name || 'Biblioteca';
   return <>
     <FlatList data={rows} keyExtractor={(row) => row.key} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing.sm, paddingBottom: spacing.xl }}
       ListHeaderComponent={<View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
         {folderId != null && <LibraryBreadcrumbs folders={folders} folderId={folderId} onNavigate={(route) => router.dismissTo(route)} />}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-          <View style={{ flex: 1, minWidth: 0 }}><Text style={type.title}>{title}</Text>
-            <Text style={type.small}>{directDecks} {directDecks === 1 ? 'mazo directo' : 'mazos directos'} · {children} {children === 1 ? 'carpeta' : 'carpetas'}</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}><Text style={type.title}>{title}</Text></View>
           <Button label="Nuevo" kind="primary" onPress={() => setCreation('choose')} />
           {folder && <Pressable accessibilityRole="button" accessibilityLabel="Opciones de la carpeta" onPress={() => setMenuFolder(folder)} style={{ padding: 12 }}><Feather name="more-horizontal" size={22} color={colors.textMuted} /></Pressable>}
         </View>
@@ -111,7 +108,10 @@ export default function LibraryContent({ folders, decks, cards = [], tags = [], 
               <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(70,104,232,0.13)', borderWidth: 1, borderColor: 'rgba(155,180,255,0.2)', alignItems: 'center', justifyContent: 'center' }}>
                 <Feather name="folder" size={20} color={colors.accentText} />
               </View>
-              <View style={{ flex: 1, minWidth: 0 }}><Text style={type.body}>{item.name}</Text><Text style={type.small}>{searching ? locationLabel(folders, item.parent_id) : `${item.deck_count ?? 0} ${item.deck_count === 1 ? 'mazo directo' : 'mazos directos'}`}</Text></View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={type.body} numberOfLines={1}>{item.name}</Text>
+                {searching ? <Text style={type.small}>{locationLabel(folders, item.parent_id)}</Text> : null}
+              </View>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={`Opciones de la carpeta ${item.name}`} hitSlop={8} onPress={() => setMenuFolder(item)}
               style={({ pressed, hovered }) => [{ width: 36, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center' }, hovered && { backgroundColor: colors.surfaceHigh }, pressed && { opacity: 0.7 }]}>

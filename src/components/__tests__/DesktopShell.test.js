@@ -60,13 +60,25 @@ test('volver a Notas desde una nota retira la pantalla del stack, muestra el ín
   expect(mockRouter.dismissTo).toHaveBeenCalledWith('/notas');
 });
 
-test.each(['/carpetas/8', '/mazos/2', '/mazos/2/estudiar'])(
+test.each(['/carpetas/8', '/mazos/2'])(
   'volver a Biblioteca desde %s retira las pantallas del stack', async (path) => {
     mockPath = path;
     await act(async () => { screen = create(<DesktopShell />); });
     await act(async () => screen.root.findByProps({ accessibilityLabel: 'Biblioteca' }).props.onPress());
     expect(mockRouter.dismissTo).toHaveBeenCalledWith('/biblioteca');
     expect(mockRouter.navigate).not.toHaveBeenCalled();
+  }
+);
+
+test.each(['/repaso', '/mazos/2/estudiar'])(
+  'el riel lateral se oculta automáticamente durante %s y vuelve al salir del estudio', async (studyPath) => {
+    mockPath = studyPath;
+    await act(async () => { screen = create(<DesktopShell />); });
+    expect(screen.root.findAllByProps({ accessibilityLabel: 'Biblioteca' })).toHaveLength(0);
+
+    mockPath = studyPath === '/repaso' ? '/' : '/mazos/2';
+    await act(async () => { screen.update(<DesktopShell />); });
+    expect(screen.root.findAllByProps({ accessibilityLabel: 'Biblioteca' })).toHaveLength(1);
   }
 );
 

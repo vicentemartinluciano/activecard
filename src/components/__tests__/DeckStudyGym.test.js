@@ -19,9 +19,13 @@ jest.mock("../ProgressBar", () => () => null);
 jest.mock("../Skeleton", () => () => null);
 jest.mock("../FlipCard", () => (props) => require("react").createElement("flip-card", props));
 jest.mock("../ChatAuditor", () => (props) => require("react").createElement("gym", props));
-jest.mock("../SwipeCard", () => ({ children }) => children);
+jest.mock("../SwipeCard", () => (props) => require("react").createElement("swipe-card", props, props.children));
 jest.mock("../useStudyKeyboard", () => () => null);
 jest.mock("../useSyncRefresh", () => ({ useSyncRefresh: () => {} }));
+jest.mock("../../lib/studySounds", () => ({
+  loadStudySoundsEnabled: jest.fn().mockResolvedValue(true),
+  playStudySound: jest.fn(),
+}));
 jest.mock("../ui", () => ({ Screen: ({ children }) => children, Button: () => null, EmptyState: () => null, Pill: () => null }));
 jest.mock("../../lib/notifications", () => ({ syncReviewReminder: jest.fn().mockResolvedValue(null) }));
 jest.mock("../../db/cards", () => ({
@@ -41,9 +45,10 @@ test("el rayo del estudio por mazo abre el gimnasio tras calificar una sola vez 
   let screen;
   try {
     await act(async () => { screen = create(<Estudiar />); });
+    expect(screen.root.findAllByType("Pressable").filter((node) => ["La recordé", "No la recordé", "Más o menos"].includes(node.props.accessibilityLabel))).toHaveLength(0);
     await act(async () => screen.root.findByType("flip-card").props.onToggleGym());
     expect(screen.root.findByType("flip-card").props.gymArmed).toBe(true);
-    await act(async () => screen.root.findAllByType("Pressable").find((node) => node.props.accessibilityLabel === "La recordé").props.onPress());
+    await act(async () => screen.root.findByType("swipe-card").props.onSwipeRight());
     expect(reviewCard).toHaveBeenCalledTimes(1);
     expect(screen.root.findByType("gym").props.card.id).toBe(1);
     await act(async () => screen.root.findByType("gym").props.onDone());

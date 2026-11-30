@@ -3,12 +3,22 @@ import { Text } from "react-native";
 import { act, create } from "react-test-renderer";
 import {
   __resetStudySoundsForTest,
+  getStudySoundVolume,
   isStudySoundsEnabled,
+  loadStudySoundSettings,
   playStudySound,
   registerStudySoundBridge,
   setStudySoundsEnabled,
+  setStudySoundVolume,
 } from "../../lib/studySounds";
-import { playSynthSound, SOUND_KINDS } from "../../lib/studySoundScript";
+import {
+  DEFAULT_SOUND_VOLUME,
+  playSynthSound,
+  resolveSoundVolume,
+  SOUND_KINDS,
+  SOUND_VOLUME_LEVELS,
+  STUDY_SOUND_HTML,
+} from "../../lib/studySoundScript";
 import ProgressBar from "../ProgressBar";
 import Stagger, { useStaggerKey } from "../Stagger";
 
@@ -117,10 +127,13 @@ describe("Fluidez (Stagger + ProgressBar) y sonidos de estudio", () => {
     }
   });
 
-  test("playSynthSound usa tonos cálidos y playStudySound respeta mute o force", async () => {
+  test("playSynthSound sintetiza recetas orgánicas con filtros/ruido, respeta volumen y HTML compartido", async () => {
     const recordedFreqs = [];
-    const mockCtx = {
+    const filterCount = { total: 0 };
+    const bufferSources = { total: 0 };
+    const fullCtx = {
       currentTime: 0,
+      sampleRate: 44100,
       destination: {},
       createOscillator: () => ({
         type: "sine",
@@ -140,23 +153,59 @@ describe("Fluidez (Stagger + ProgressBar) y sonidos de estudio", () => {
         },
         connect: jest.fn(),
       }),
+      createBiquadFilter: () => {
+        filterCount.total += 1;
+        return {
+          type: "lowpass",
+          Q: { setValueAtTime: jest.fn() },
+          frequency: { setValueAtTime: jest.fn(), exponentialRampToValueAtTime: jest.fn() },
+          connect: jest.fn(),
+        };
+      },
+      createBuffer: (_ch, length) => ({ getChannelData: () => new Float32Array(length) }),
+      createBufferSource: () => {
+        bufferSources.total += 1;
+        return { buffer: null, connect: jest.fn(), start: jest.fn(), stop: jest.fn() };
+      },
+    };
+
+    const minimalCtx = {
+      currentTime: 0,
+      destination: {},
+      createOscillator: fullCtx.createOscillator,
+      createGain: fullCtx.createGain,
     };
 
     for (const kind of SOUND_KINDS) {
-      expect(playSynthSound(mockCtx, kind)).toBe(true);
+      expect(playSynthSound(fullCtx, kind, "subtle")).toBe(true);
+      expect(playSynthSound(minimalCtx, kind)).toBe(true);
     }
+    expect(playSynthSound(fullCtx, "unknown")).toBe(false);
     expect(recordedFreqs.length).toBeGreaterThan(0);
-    expect(Math.max(...recordedFreqs)).toBeLessThanOrEqual(600);
+    expect(filterCount.total).toBeGreaterThan(0);
+    expect(bufferSources.total).toBeGreaterThan(0);
+
+    expect(resolveSoundVolume("subtle")).toBe(SOUND_VOLUME_LEVELS.subtle);
+    expect(resolveSoundVolume("loud")).toBe(SOUND_VOLUME_LEVELS.loud);
+    expect(resolveSoundVolume("invalid")).toBe(SOUND_VOLUME_LEVELS[DEFAULT_SOUND_VOLUME]);
+
+    expect(STUDY_SOUND_HTML).toContain("__acPlaySound");
+    expect(STUDY_SOUND_HTML).toContain("__acWarmAudio");
+    expect(STUDY_SOUND_HTML).toContain("c.resume()");
 
     const bridge = jest.fn();
     const unregister = registerStudySoundBridge(bridge);
+    await setStudySoundVolume("loud");
+    expect(getStudySoundVolume()).toBe("loud");
+    expect(await loadStudySoundSettings()).toEqual({ enabled: true, volume: "normal" });
+
     await setStudySoundsEnabled(false);
     expect(isStudySoundsEnabled()).toBe(false);
     expect(playStudySound("good")).toBe(false);
     expect(bridge).not.toHaveBeenCalled();
 
-    expect(playStudySound("good", { force: true })).toBe(true);
-    expect(bridge).toHaveBeenCalledWith("good");
+    expect(playStudySound("good", { force: true, volume: "subtle" })).toBe(true);
+    expect(bridge).toHaveBeenCalledWith("good", "subtle");
     unregister();
   });
 });

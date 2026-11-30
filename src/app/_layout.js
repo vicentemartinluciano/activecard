@@ -12,6 +12,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ErrorBoundary from "../components/ErrorBoundary";
 import DesktopShell from "../components/DesktopShell";
 import CloudSyncProvider from "../components/CloudSyncProvider";
+import StudySoundHost from "../components/StudySoundHost";
 import WidgetUpdates from "../components/WidgetUpdates";
 import { autoBackupIfDue } from "../lib/backupIO";
 import { initKeys } from "../lib/keys";
@@ -20,6 +21,7 @@ import {
   subscribeToReminderPress,
   syncReviewReminder,
 } from "../lib/notifications";
+import { loadStudySoundsEnabled } from "../lib/studySounds";
 import { colors, font } from "../theme";
 
 export default function RootLayout() {
@@ -36,6 +38,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     initKeys().catch((e) => console.warn("No se pudieron leer las claves guardadas:", e));
+    loadStudySoundsEnabled().catch(() => {});
     configureNotificationHandler().catch((e) =>
       console.warn("No se pudo configurar el recordatorio:", e)
     );
@@ -77,6 +80,7 @@ export default function RootLayout() {
       <StatusBar style="light" />
       <ErrorBoundary>
       <WidgetUpdates />
+      <StudySoundHost forceMount />
       <CloudSyncProvider>
       <DesktopShell>
       <Stack

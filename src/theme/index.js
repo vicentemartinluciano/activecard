@@ -139,7 +139,10 @@ export const fontFamilies = {
 };
 
 export function font(weight = 400) {
-  return { fontFamily: fontFamilies[weight] || fontFamilies[400] };
+  return {
+    fontFamily: fontFamilies[weight] || fontFamilies[400],
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
+  };
 }
 
 // Números que se actualizan en su lugar (contadores, porcentajes, fechas): sin

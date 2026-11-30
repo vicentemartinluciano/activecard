@@ -3,11 +3,23 @@ import { act, create } from "react-test-renderer";
 
 import AnimatedTabBar from "../AnimatedTabBar";
 
+const keyboardListeners = {};
+
 jest.mock("react-native", () => {
   const react = require("react");
   return {
     Platform: { OS: "android", select: (values) => values.android ?? values.default },
     StyleSheet: { create: (styles) => styles },
+    Keyboard: {
+      addListener: jest.fn((event, cb) => {
+        keyboardListeners[event] = cb;
+        return {
+          remove: jest.fn(() => {
+            if (keyboardListeners[event] === cb) delete keyboardListeners[event];
+          }),
+        };
+      }),
+    },
     View: ({ children, ...props }) => react.createElement("View", props, children),
     Text: ({ children, ...props }) => react.createElement("Text", props, children),
     Pressable: ({ children, ...props }) => react.createElement("Pressable", props, children),
@@ -29,7 +41,7 @@ jest.mock("react-native-safe-area-context", () => ({
 }));
 jest.mock("@expo/vector-icons/Feather", () => () => null);
 
-test("AnimatedTabBar omite la ruta oculta crear y navega al tocar otra sección", async () => {
+test("AnimatedTabBar omite la ruta oculta crear, muestra solo íconos y navega al tocar otra sección", async () => {
   const navigate = jest.fn();
   const emit = jest.fn(() => ({ defaultPrevented: false }));
   const state = {
@@ -63,6 +75,7 @@ test("AnimatedTabBar omite la ruta oculta crear y navega al tocar otra sección"
         />
       );
     });
+    expect(tree.root.findAllByType("Text")).toHaveLength(0);
     const tabs = tree.root
       .findAllByType("Pressable")
       .filter((node) => node.props?.accessibilityRole === "tab");
@@ -78,6 +91,20 @@ test("AnimatedTabBar omite la ruta oculta crear y navega al tocar otra sección"
     const notasTab = tabs.find((tab) => tab.props.accessibilityLabel === "Notas");
     await act(async () => notasTab.props.onPress());
     expect(navigate).toHaveBeenCalledWith("notas", undefined);
+
+    await act(async () => {
+      keyboardListeners.keyboardDidShow?.();
+    });
+    expect(tree.toJSON()).toBeNull();
+
+    await act(async () => {
+      keyboardListeners.keyboardDidHide?.();
+    });
+    expect(
+      tree.root
+        .findAllByType("Pressable")
+        .filter((node) => node.props?.accessibilityRole === "tab")
+    ).toHaveLength(5);
   } finally {
     await act(async () => tree?.unmount());
   }

@@ -3,10 +3,10 @@
 
 import Feather from "@expo/vector-icons/Feather";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Keyboard, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { colors, font, radius } from "../theme";
+import { colors, radius } from "../theme";
 
 const NATIVE_DRIVER = Platform.OS !== "web";
 
@@ -53,14 +53,8 @@ function TabItem({ route, label, active, onPress, onLongPress }) {
         style={({ hovered }) => [styles.tabPress, hovered && !active && styles.tabHover]}
       >
         <View style={styles.iconWrap}>
-          <Feather name={iconName} size={20} color={active ? colors.accentText : colors.textMuted} />
+          <Feather name={iconName} size={22} color={active ? colors.accentText : colors.textMuted} />
         </View>
-        <Text
-          numberOfLines={1}
-          style={[styles.label, active ? styles.labelActive : styles.labelInactive]}
-        >
-          {label}
-        </Text>
       </Pressable>
     </Animated.View>
   );
@@ -69,6 +63,17 @@ function TabItem({ route, label, active, onPress, onLongPress }) {
 export default function AnimatedTabBar({ state, descriptors, navigation }) {
   const insets = useSafeAreaInsets();
   const [barWidth, setBarWidth] = useState(0);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return undefined;
+    const showSub = Keyboard.addListener("keyboardDidShow", () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const visibleRoutes = state.routes.filter((route) => {
     const opts = descriptors[route.key]?.options || {};
@@ -100,6 +105,8 @@ export default function AnimatedTabBar({ state, descriptors, navigation }) {
       useNativeDriver: NATIVE_DRIVER,
     }).start();
   }, [activeVisibleIndex, slotWidth, indicatorX]);
+
+  if (Platform.OS === "android" && keyboardOpen) return null;
 
   return (
     <View
@@ -179,7 +186,7 @@ const styles = StyleSheet.create({
     position: "relative",
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 54,
+    minHeight: 48,
   },
   activeIndicatorWrap: {
     position: "absolute",
@@ -198,9 +205,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   activeCapsule: {
-    width: "84%",
-    maxWidth: 68,
-    height: 48,
+    width: "76%",
+    maxWidth: 56,
+    height: 42,
     borderRadius: 14,
     backgroundColor: "rgba(70,104,232,0.14)",
     borderWidth: 1,
@@ -211,10 +218,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   tabPress: {
-    minHeight: 50,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
-    gap: 3,
     borderRadius: 14,
     paddingHorizontal: 2,
   },
@@ -222,21 +228,8 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.04)",
   },
   iconWrap: {
-    height: 22,
+    height: 24,
     alignItems: "center",
     justifyContent: "center",
-  },
-  label: {
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.1,
-  },
-  labelActive: {
-    ...font(600),
-    color: colors.accentText,
-  },
-  labelInactive: {
-    ...font(400),
-    color: colors.textMuted,
   },
 });

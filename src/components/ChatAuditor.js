@@ -385,7 +385,10 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
   useEffect(() => {
     const show = Keyboard.addListener(
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
-      () => setKeyboardOpen(true)
+      () => {
+        setKeyboardOpen(true);
+        requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+      }
     );
     const hide = Keyboard.addListener(
       Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide",
@@ -663,9 +666,9 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
 
   return (
     <KeyboardAvoidingView
-      style={[styles.root, keyboardOpen && styles.rootKeyboard]}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={Platform.OS === "android" ? (root ? 0 : 12) : 0}
+      style={styles.root}
+      behavior="padding"
+      keyboardVerticalOffset={Platform.OS === "android" ? insets.top : 0}
     >
       <StarField />
       <View style={styles.header}>
@@ -903,7 +906,7 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
                         styles.field,
                         composerExpanded ? styles.fieldExpanded : styles.fieldCollapsed,
                         Platform.OS !== "web" && composerExpanded
-                          ? { height: Math.max(44, Math.min(180, nativeInputHeight)) }
+                          ? { height: Math.max(44, Math.min(140, nativeInputHeight)) }
                           : null,
                       ]}
                       onFocus={() => setComposerFocused(true)}
@@ -912,7 +915,7 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
                         Platform.OS !== "web"
                           ? (event) => {
                               const h = Math.ceil(event?.nativeEvent?.contentSize?.height || 44);
-                              setNativeInputHeight(Math.max(44, Math.min(180, h)));
+                              setNativeInputHeight(Math.max(44, Math.min(140, h)));
                             }
                           : undefined
                       }
@@ -1003,7 +1006,6 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
 
 const styles = StyleSheet.create({
   root: { flex: 1, gap: spacing.sm, overflow: "hidden", backgroundColor: colors.bg },
-  rootKeyboard: { paddingBottom: spacing.sm },
   header: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingTop: spacing.xs },
   backButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   title: { ...type.heading, fontSize: 21 },

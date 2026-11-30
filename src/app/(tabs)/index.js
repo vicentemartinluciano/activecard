@@ -363,9 +363,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   avatarInitial: {
-    fontSize: 16,
+    fontSize: 17,
+    lineHeight: 20,
     ...font(700),
     color: colors.accentText,
+    textAlign: "center",
+    textAlignVertical: "center",
   },
   greeting: {
     fontSize: 19,

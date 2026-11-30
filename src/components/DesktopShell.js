@@ -10,7 +10,7 @@ import { subscribeDatabaseChanges } from '../db/transactions';
 import { listFolders } from '../db/folders';
 import { createNote, listNotes } from '../db/notes';
 import { folderPath } from '../lib/folderTree';
-import { DESKTOP_INDEX_WIDTH, DESKTOP_RAIL_WIDTH, desktopSection, hasLibraryIndex, hasNotesIndex, libraryTree } from '../lib/desktopLayout';
+import { DESKTOP_INDEX_WIDTH, DESKTOP_RAIL_WIDTH, desktopSection, hasLibraryIndex, hasNotesIndex, isStudyRoute, libraryTree } from '../lib/desktopLayout';
 import { normalizeSearch } from '../lib/search';
 import { colors, font } from '../theme';
 import { syncIndicator } from '../lib/syncIndicator';
@@ -202,6 +202,7 @@ function DesktopWorkspace({ children }) {
   const selectedNoteId = Number(path.match(/^\/notas\/(\d+)/)?.[1]);
   const selectedNote = notes.find((note) => note.id === selectedNoteId);
   const activeNoteFocused = Boolean(selectedNoteId) && noteFocused;
+  const studyFocused = isStudyRoute(path);
   useEffect(() => {
     if (!selectedNoteId) setNoteFocused(false);
   }, [selectedNoteId]);
@@ -220,6 +221,7 @@ function DesktopWorkspace({ children }) {
   useEffect(() => { if (narrow) { setPinned(false); closePreview(); } }, [narrow, closePreview]);
   const shown = hasSidebar && !activeNoteFocused && (pinned || preview);
   const floating = narrow || !pinned;
+  const hideRail = narrow || activeNoteFocused || studyFocused;
   const hideToolbarForNote = Boolean(selectedNoteId) && !narrow;
   const tree = libraryTree(folders, decks, query);
   const needle = normalizeSearch(query.trim());
@@ -315,7 +317,7 @@ function DesktopWorkspace({ children }) {
     createNote: createAndOpenNote,
   };
   return <View style={styles.shell}>
-    {!narrow && !activeNoteFocused && <View style={styles.rail}>
+    {!hideRail && <View style={styles.rail}>
       <View style={styles.sections}>
         <View
           pointerEvents="none"
