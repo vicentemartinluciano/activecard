@@ -32,6 +32,7 @@ import {
   radius,
   ratingColors,
   spacing,
+  tabular,
   type,
 } from "../../../theme";
 
@@ -340,21 +341,61 @@ export default function Estudiar() {
   );
 
   return (
-    <Screen safeTop background={<StarField />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.sm, paddingBottom: spacing.md }}>
+    <Screen safeTop background={<StarField />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.xs, paddingBottom: spacing.md }}>
       <Stack.Screen options={{ title: "", headerShown: false }} />
       <View style={styles.topRow}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Volver" onPress={goBack} style={styles.topIconBtn}><Feather name="arrow-left" size={22} color={colors.text} /></Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Volver"
+          onPress={goBack}
+          hitSlop={6}
+          style={({ pressed, hovered }) => [
+            styles.topIconBtn,
+            hovered && styles.topIconHover,
+            pressed && { opacity: 0.7 },
+          ]}
+        >
+          <Feather name="arrow-left" size={20} color={colors.text} />
+        </Pressable>
         <ProgressBar
           pct={(index / round.length) * 100}
           gradient={gradients.progress}
           style={{ flex: 1 }}
         />
+        <Text style={styles.progress} numberOfLines={1}>
+          {index + 1} / {round.length}
+        </Text>
+        {referenceNotes.length > 0 ? (
+          <Pill
+            icon="file-text"
+            color={colors.accentText}
+            label={referenceNotes.length > 1 ? `Notas (${referenceNotes.length})` : "Nota"}
+            onPress={() => setReferenceOpen(true)}
+            style={styles.notePill}
+          />
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Deshacer calificación anterior"
+          onPress={undo}
+          disabled={history.length === 0}
+          hitSlop={6}
+          style={({ pressed, hovered }) => [
+            styles.topIconBtn,
+            hovered && history.length > 0 && styles.topIconHover,
+            pressed && { opacity: 0.7 },
+            { opacity: history.length === 0 ? 0.2 : 0.85 },
+          ]}
+        >
+          <Feather name="rotate-ccw" size={18} color={colors.textMuted} />
+        </Pressable>
         {fullscreen.supported ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={fullscreen.isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
             accessibilityState={{ selected: fullscreen.isFullscreen }}
             onPress={fullscreen.toggleFullscreen}
+            hitSlop={6}
             style={({ pressed, hovered }) => [
               styles.topIconBtn,
               hovered && styles.topIconHover,
@@ -369,31 +410,13 @@ export default function Estudiar() {
           </Pressable>
         ) : null}
       </View>
-      <View style={styles.progressRow}>
-        <Text style={styles.progress} numberOfLines={1}>
-          {index + 1} de {round.length}{esDebiles && card.deck_name ? ` · ${card.deck_name}` : ""}
+      {esDebiles && card.deck_name ? (
+        <Text style={styles.deckCaption} numberOfLines={1}>
+          {card.deck_name}
         </Text>
-        {referenceNotes.length > 0 ? (
-          <Pill
-            icon="file-text"
-            color={colors.accentText}
-            label={referenceNotes.length > 1 ? `Notas (${referenceNotes.length})` : "Nota"}
-            onPress={() => setReferenceOpen(true)}
-          />
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Deshacer calificación anterior"
-          onPress={undo}
-          disabled={history.length === 0}
-          hitSlop={10}
-          style={[styles.undoButton, { opacity: history.length === 0 ? 0.2 : 0.85 }]}
-        >
-          <Feather name="rotate-ccw" size={18} color={colors.textMuted} />
-        </Pressable>
-      </View>
+      ) : null}
 
-      <View style={{ flex: 1, marginVertical: spacing.sm }}>
+      <View style={{ flex: 1, marginTop: spacing.xs }}>
         <SwipeCard
           ref={swipeRef}
           cardId={card.id}
@@ -464,34 +487,40 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   topRow: {
+    minHeight: 38,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
+    marginBottom: spacing.xs,
   },
   topIconBtn: {
-    padding: 10,
-    borderRadius: radius.pill,
-  },
-  topIconHover: {
-    backgroundColor: colors.surfaceHigh,
-  },
-  progressRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  progress: {
-    ...type.small,
-    textAlign: "center",
-  },
-  undoButton: {
     width: 36,
     height: 36,
     borderRadius: radius.pill,
     alignItems: "center",
     justifyContent: "center",
+  },
+  topIconHover: {
+    backgroundColor: colors.surfaceHigh,
+  },
+  notePill: {
+    minHeight: 34,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+  },
+  progress: {
+    ...type.small,
+    fontSize: 13,
+    lineHeight: 18,
+    ...font(600),
+    ...tabular,
+  },
+  deckCaption: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.textMuted,
+    textAlign: "center",
+    marginBottom: spacing.xs,
   },
   leechHint: {
     flexDirection: "row",

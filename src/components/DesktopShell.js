@@ -17,6 +17,9 @@ import { syncIndicator } from '../lib/syncIndicator';
 import { Field } from './ui';
 import { useCloudSync } from './CloudSyncProvider';
 import CreationSheet from './CreationSheet';
+import { DesktopStudyLayoutContext, useDesktopStudyLayout } from './DesktopStudyLayoutContext';
+
+export { useDesktopStudyLayout };
 
 const sections = [
   ['inicio', 'Inicio', 'home', '/'],
@@ -141,6 +144,7 @@ function DesktopWorkspace({ children }) {
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const [noteFocused, setNoteFocused] = useState(false);
   const [noteWide, setNoteWide] = useState(false);
+  const [studyFocused, setStudyFocused] = useState(false);
   const [expanded, setExpanded] = useState({});
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
@@ -202,10 +206,14 @@ function DesktopWorkspace({ children }) {
   const selectedNoteId = Number(path.match(/^\/notas\/(\d+)/)?.[1]);
   const selectedNote = notes.find((note) => note.id === selectedNoteId);
   const activeNoteFocused = Boolean(selectedNoteId) && noteFocused;
-  const studyFocused = isStudyRoute(path);
+  const onStudyRoute = isStudyRoute(path);
+  const activeStudyFocused = onStudyRoute && studyFocused;
   useEffect(() => {
     if (!selectedNoteId) setNoteFocused(false);
   }, [selectedNoteId]);
+  useEffect(() => {
+    if (!onStudyRoute) setStudyFocused(false);
+  }, [onStudyRoute]);
   useEffect(() => {
     if (activeNoteFocused) closePreview();
   }, [activeNoteFocused, closePreview]);
@@ -221,7 +229,7 @@ function DesktopWorkspace({ children }) {
   useEffect(() => { if (narrow) { setPinned(false); closePreview(); } }, [narrow, closePreview]);
   const shown = hasSidebar && !activeNoteFocused && (pinned || preview);
   const floating = narrow || !pinned;
-  const hideRail = narrow || activeNoteFocused || studyFocused;
+  const hideRail = narrow || activeNoteFocused || activeStudyFocused;
   const hideToolbarForNote = Boolean(selectedNoteId) && !narrow;
   const tree = libraryTree(folders, decks, query);
   const needle = normalizeSearch(query.trim());
@@ -315,6 +323,11 @@ function DesktopWorkspace({ children }) {
     goNotesRoot: () => open('/notas', true),
     openNote: (id) => open(`/notas/${id}`),
     createNote: createAndOpenNote,
+  };
+  const studyLayoutValue = {
+    focused: activeStudyFocused,
+    setFocused: setStudyFocused,
+    toggleFocused: () => setStudyFocused((value) => !value),
   };
   return <View style={styles.shell}>
     {!hideRail && <View style={styles.rail}>
@@ -457,9 +470,11 @@ function DesktopWorkspace({ children }) {
         )}
       </View>}
       <View style={styles.navigator}>
-        <DesktopNotesLayoutContext.Provider value={notesLayoutValue}>
-          <DesktopNavigationContext.Provider value={register}>{children}</DesktopNavigationContext.Provider>
-        </DesktopNotesLayoutContext.Provider>
+        <DesktopStudyLayoutContext.Provider value={studyLayoutValue}>
+          <DesktopNotesLayoutContext.Provider value={notesLayoutValue}>
+            <DesktopNavigationContext.Provider value={register}>{children}</DesktopNavigationContext.Provider>
+          </DesktopNotesLayoutContext.Provider>
+        </DesktopStudyLayoutContext.Provider>
       </View>
     </View>
     <CreationSheet kind={creation} folderId={currentFolder?.id ?? null} onClose={() => setCreation(null)} />

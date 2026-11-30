@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import DesktopShell, { useDesktopNotesLayout } from '../DesktopShell';
+import DesktopShell, { useDesktopNotesLayout, useDesktopStudyLayout } from '../DesktopShell';
 
 let mockPath = '/';
 let mockSyncStatus = null;
@@ -60,7 +60,7 @@ test('volver a Notas desde una nota retira la pantalla del stack, muestra el ín
   expect(mockRouter.dismissTo).toHaveBeenCalledWith('/notas');
 });
 
-test.each(['/carpetas/8', '/mazos/2'])(
+test.each(['/carpetas/8', '/mazos/2', '/mazos/2/estudiar'])(
   'volver a Biblioteca desde %s retira las pantallas del stack', async (path) => {
     mockPath = path;
     await act(async () => { screen = create(<DesktopShell />); });
@@ -71,13 +71,44 @@ test.each(['/carpetas/8', '/mazos/2'])(
 );
 
 test.each(['/repaso', '/mazos/2/estudiar'])(
-  'el riel lateral se oculta automáticamente durante %s y vuelve al salir del estudio', async (studyPath) => {
+  'el riel lateral sigue visible en %s y solo se oculta al activar pantalla completa', async (studyPath) => {
+    let latestStudyLayout = null;
+    function Probe() {
+      latestStudyLayout = useDesktopStudyLayout();
+      return null;
+    }
+
     mockPath = studyPath;
-    await act(async () => { screen = create(<DesktopShell />); });
+    await act(async () => {
+      screen = create(
+        <DesktopShell>
+          <Probe />
+        </DesktopShell>
+      );
+    });
+    expect(latestStudyLayout.focused).toBe(false);
+    expect(screen.root.findAllByProps({ accessibilityLabel: 'Biblioteca' })).toHaveLength(1);
+
+    await act(async () => latestStudyLayout.toggleFocused());
+    expect(latestStudyLayout.focused).toBe(true);
+    expect(screen.root.findAllByProps({ accessibilityLabel: 'Biblioteca' })).toHaveLength(0);
+
+    await act(async () => latestStudyLayout.toggleFocused());
+    expect(latestStudyLayout.focused).toBe(false);
+    expect(screen.root.findAllByProps({ accessibilityLabel: 'Biblioteca' })).toHaveLength(1);
+
+    await act(async () => latestStudyLayout.setFocused(true));
     expect(screen.root.findAllByProps({ accessibilityLabel: 'Biblioteca' })).toHaveLength(0);
 
     mockPath = studyPath === '/repaso' ? '/' : '/mazos/2';
-    await act(async () => { screen.update(<DesktopShell />); });
+    await act(async () => {
+      screen.update(
+        <DesktopShell>
+          <Probe />
+        </DesktopShell>
+      );
+    });
+    expect(latestStudyLayout.focused).toBe(false);
     expect(screen.root.findAllByProps({ accessibilityLabel: 'Biblioteca' })).toHaveLength(1);
   }
 );
