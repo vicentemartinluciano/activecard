@@ -117,20 +117,24 @@ describe("Gimnasio limpio, StarField estático y atajos del composer", () => {
     expect(isGymSendShortcut({ key: "a" })).toBe(false);
   });
 
-  test("StarField es estático y no agenda timers en segundo plano", () => {
+  test("StarField es estático y en variante study suma más estrellas sin timers", () => {
     const timeoutSpy = jest.spyOn(global, "setTimeout");
     const intervalSpy = jest.spyOn(global, "setInterval");
     let tree;
+    let studyTree;
     try {
       act(() => {
         tree = create(<StarField />);
+        studyTree = create(<StarField variant="study" />);
       });
       expect(timeoutSpy).not.toHaveBeenCalled();
       expect(intervalSpy).not.toHaveBeenCalled();
       expect(tree.root.findAllByType("View").length).toBeGreaterThanOrEqual(16);
+      expect(studyTree.root.findAllByType("View").length).toBeGreaterThanOrEqual(48);
     } finally {
       act(() => {
         tree?.unmount();
+        studyTree?.unmount();
       });
       timeoutSpy.mockRestore();
       intervalSpy.mockRestore();

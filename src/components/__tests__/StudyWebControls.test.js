@@ -10,6 +10,10 @@ import useStudyKeyboard from '../useStudyKeyboard';
 // RN Web real, incluyendo PressResponder y sus botones; un mock nativo o un
 // DIV aislado no reproduce las interacciones de la cara y sus controles.
 jest.mock('react-native', () => jest.requireActual('react-native-web'));
+jest.mock('expo-linear-gradient', () => ({
+  LinearGradient: ({ children, style, pointerEvents }) =>
+    require('react').createElement(require('react-native').View, { style, pointerEvents }, children),
+}));
 jest.mock('expo-router', () => ({
   useFocusEffect: (callback) => require('react').useEffect(callback, [callback]),
 }));

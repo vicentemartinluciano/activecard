@@ -3,7 +3,7 @@ import StarField from "../components/StarField";
 import { Stack, useFocusEffect, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 import ChatAuditor from "../components/ChatAuditor";
 import ConfettiOverlay from "../components/ConfettiOverlay";
@@ -53,6 +53,7 @@ function SummaryHaptic() {
 // tarjeta: solo aparece si armaste el rayo ⚡ de ESA tarjeta (one-shot).
 export default function Repaso() {
   const router = useRouter();
+  const { height: windowHeight } = useWindowDimensions();
   const goHome = () => (router.canGoBack() ? router.back() : router.replace("/"));
 
   // status: 'loading' | 'empty' | 'studying'
@@ -290,6 +291,10 @@ export default function Repaso() {
 
   const card = round[index];
   const currentDeckName = card.deck_name || deckNames[card.deck_id];
+  const cardMaxWidth = Platform.OS === "web" ? 740 : 520;
+  const cardMaxHeight = Platform.OS === "web"
+    ? Math.min(500, Math.max(320, Math.round(windowHeight * 0.68)))
+    : Math.min(520, Math.max(340, Math.round(windowHeight * 0.68)));
 
   if (phase === "gym") {
     return (
@@ -301,7 +306,7 @@ export default function Repaso() {
   }
 
   return (
-    <Screen safeTop background={<StarField />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.xs, paddingBottom: spacing.md }}>
+    <Screen safeTop background={<StarField variant="study" />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.xs, paddingBottom: spacing.md }}>
       <Stack.Screen options={{ title: "", headerShown: false }} />
       <View style={styles.topRow}>
         <Pressable
@@ -377,40 +382,42 @@ export default function Repaso() {
         </Text>
       ) : null}
 
-      <View style={{ flex: 1, marginTop: spacing.xs }}>
-        <SwipeCard
-          ref={swipeRef}
-          cardId={card.id}
-          onSwipeLeft={() => grade("again")}
-          onSwipeRight={() => grade("good")}
-          onSwipeUp={() => grade("hard")}
-        >
-          <FlipCard
+      <View style={styles.cardStage}>
+        <View style={[styles.cardFrame, { maxWidth: cardMaxWidth, maxHeight: cardMaxHeight }]}>
+          <SwipeCard
+            ref={swipeRef}
             cardId={card.id}
-            front={card.front}
-            back={card.back}
-            flipped={flipped}
-            onFlip={() => {
-              playStudySound("flip");
-              setFlipped((f) => !f);
-            }}
-            starred={!!card.starred}
-            onToggleStar={async () => {
-              const v = card.starred ? 0 : 1;
-              await setCardStarred(card.id, v);
-              if (v === 1) playStudySound("star");
-              setRound((r) => r.map((c) => (c.id === card.id ? { ...c, starred: v } : c)));
-            }}
-            gymArmed={gymArmed}
-            onToggleGym={() => {
-              setGymArmed((g) => {
-                if (!g) playStudySound("gym");
-                return !g;
-              });
-            }}
-            onEdit={() => editCard(card)}
-          />
-        </SwipeCard>
+            onSwipeLeft={() => grade("again")}
+            onSwipeRight={() => grade("good")}
+            onSwipeUp={() => grade("hard")}
+          >
+            <FlipCard
+              cardId={card.id}
+              front={card.front}
+              back={card.back}
+              flipped={flipped}
+              onFlip={() => {
+                playStudySound("flip");
+                setFlipped((f) => !f);
+              }}
+              starred={!!card.starred}
+              onToggleStar={async () => {
+                const v = card.starred ? 0 : 1;
+                await setCardStarred(card.id, v);
+                if (v === 1) playStudySound("star");
+                setRound((r) => r.map((c) => (c.id === card.id ? { ...c, starred: v } : c)));
+              }}
+              gymArmed={gymArmed}
+              onToggleGym={() => {
+                setGymArmed((g) => {
+                  if (!g) playStudySound("gym");
+                  return !g;
+                });
+              }}
+              onEdit={() => editCard(card)}
+            />
+          </SwipeCard>
+        </View>
       </View>
 
       {!!keyboardError && <Text style={{ color: colors.danger, textAlign: 'center' }}>{keyboardError}</Text>}
@@ -491,6 +498,17 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: "center",
     marginBottom: spacing.xs,
+  },
+  cardStage: {
+    flex: 1,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: spacing.sm,
+  },
+  cardFrame: {
+    width: "100%",
+    flex: 1,
   },
   leechHint: {
     flexDirection: "row",

@@ -3,7 +3,7 @@ import StarField from "../../../components/StarField";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 import ConfettiOverlay from "../../../components/ConfettiOverlay";
 import ChatAuditor from "../../../components/ChatAuditor";
@@ -64,6 +64,7 @@ export default function Estudiar() {
   const starsOnly = stars === "1";
   const inMyOrder = ordered === "1";
   const router = useRouter();
+  const { height: windowHeight } = useWindowDimensions();
   const goBack = () =>
     router.canGoBack() ? router.back() : router.replace(esDebiles ? "/progreso" : `/mazos/${deckId}`);
 
@@ -335,13 +336,17 @@ export default function Estudiar() {
   }
 
   const card = round[index];
+  const cardMaxWidth = Platform.OS === "web" ? 740 : 520;
+  const cardMaxHeight = Platform.OS === "web"
+    ? Math.min(500, Math.max(320, Math.round(windowHeight * 0.68)))
+    : Math.min(520, Math.max(340, Math.round(windowHeight * 0.68)));
 
   if (phase === "gym") return (
     <Screen safeTop><Stack.Screen options={{ headerShown: false }} /><ChatAuditor card={card} onDone={next} /></Screen>
   );
 
   return (
-    <Screen safeTop background={<StarField />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.xs, paddingBottom: spacing.md }}>
+    <Screen safeTop background={<StarField variant="study" />} style={{ maxWidth: layout.studyMaxWidth, paddingTop: spacing.xs, paddingBottom: spacing.md }}>
       <Stack.Screen options={{ title: "", headerShown: false }} />
       <View style={styles.topRow}>
         <Pressable
@@ -416,35 +421,37 @@ export default function Estudiar() {
         </Text>
       ) : null}
 
-      <View style={{ flex: 1, marginTop: spacing.xs }}>
-        <SwipeCard
-          ref={swipeRef}
-          cardId={card.id}
-          onSwipeLeft={() => grade("again")}
-          onSwipeRight={() => grade("good")}
-          onSwipeUp={() => grade("hard")}
-        >
-          <FlipCard
+      <View style={styles.cardStage}>
+        <View style={[styles.cardFrame, { maxWidth: cardMaxWidth, maxHeight: cardMaxHeight }]}>
+          <SwipeCard
+            ref={swipeRef}
             cardId={card.id}
-            front={card.front}
-            back={card.back}
-            flipped={flipped}
-            onFlip={() => {
-              playStudySound("flip");
-              setFlipped((f) => !f);
-            }}
-            starred={!!card.starred}
-            onToggleStar={() => toggleStar(card)}
-            onEdit={() => editCard(card)}
-            gymArmed={gymArmed}
-            onToggleGym={() => {
-              setGymArmed((value) => {
-                if (!value) playStudySound("gym");
-                return !value;
-              });
-            }}
-          />
-        </SwipeCard>
+            onSwipeLeft={() => grade("again")}
+            onSwipeRight={() => grade("good")}
+            onSwipeUp={() => grade("hard")}
+          >
+            <FlipCard
+              cardId={card.id}
+              front={card.front}
+              back={card.back}
+              flipped={flipped}
+              onFlip={() => {
+                playStudySound("flip");
+                setFlipped((f) => !f);
+              }}
+              starred={!!card.starred}
+              onToggleStar={() => toggleStar(card)}
+              onEdit={() => editCard(card)}
+              gymArmed={gymArmed}
+              onToggleGym={() => {
+                setGymArmed((value) => {
+                  if (!value) playStudySound("gym");
+                  return !value;
+                });
+              }}
+            />
+          </SwipeCard>
+        </View>
       </View>
 
       {flipped && (card.lapses || 0) >= 3 && !gymArmed ? (
@@ -521,6 +528,17 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: "center",
     marginBottom: spacing.xs,
+  },
+  cardStage: {
+    flex: 1,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: spacing.sm,
+  },
+  cardFrame: {
+    width: "100%",
+    flex: 1,
   },
   leechHint: {
     flexDirection: "row",

@@ -5,7 +5,9 @@ import { reviewCard } from "../../db/cards";
 
 jest.mock("react-native", () => ({
   Platform: { OS: "android", select: (values) => values.android ?? values.default },
-  StyleSheet: { create: (styles) => styles }, View: "View", Text: "Text", Pressable: "Pressable",
+  StyleSheet: { create: (styles) => styles },
+  useWindowDimensions: () => ({ width: 390, height: 800 }),
+  View: "View", Text: "Text", Pressable: "Pressable",
 }));
 jest.mock("expo-router", () => ({
   Stack: { Screen: () => null }, useLocalSearchParams: () => ({ id: "7", ordered: "1" }),
