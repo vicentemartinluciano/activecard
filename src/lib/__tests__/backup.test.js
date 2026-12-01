@@ -1,7 +1,7 @@
 import { buildBackup, listSourcesFromMessages, restoreBackup } from "../backup";
 
 const TABLES = [
-  "folders", "decks", "tags", "deck_tags", "cards", "review_logs", "connections",
+  "folders", "decks", "deck_files", "tags", "deck_tags", "cards", "review_logs", "connections",
   "gym_chats", "gym_messages", "notes", "note_decks", "note_folders", "note_tags",
 ];
 
@@ -46,7 +46,7 @@ describe("buildBackup", () => {
     });
     const backup = await buildBackup(db, NOW);
     expect(backup.app).toBe("activecard");
-    expect(backup.version).toBe(6);
+    expect(backup.version).toBe(7);
     expect(backup.exportedAt).toBe(NOW.toISOString());
     expect(backup.decks).toEqual([{ id: 1, name: "Administración", created_at: "x" }]);
     expect(backup.cards).toEqual([{ id: 1, deck_id: 1, front: "f", back: "b" }]);
@@ -123,6 +123,7 @@ describe("restoreBackup", () => {
     expect(counts).toEqual({
       folders: 0,
       decks: 1,
+      deck_files: 0,
       tags: 0,
       deck_tags: 0,
       cards: 1,
@@ -135,6 +136,43 @@ describe("restoreBackup", () => {
       note_folders: 0,
       note_tags: 0,
     });
+  });
+
+  test("restaura un respaldo v6 sin deck_files y hace roundtrip v7 con archivos de mazo", async () => {
+    const legacyDb = fakeDb({ deck_files: [{ id: 1, deck_id: 1, name: "viejo.md" }] });
+    const v6 = {
+      ...validBackup,
+      version: 6,
+      gym_chats: [],
+      gym_messages: [],
+      notes: [],
+      note_decks: [],
+      note_folders: [],
+      note_tags: [],
+    };
+    const legacyCounts = await restoreBackup(legacyDb, v6);
+    expect(legacyCounts.deck_files).toBe(0);
+    expect(legacyDb.tables.deck_files).toEqual([]);
+
+    const source = fakeDb({
+      decks: [{ id: 1, name: "Marketing", created_at: "x" }],
+      deck_files: [{
+        id: 1,
+        deck_id: 1,
+        name: "programa.md",
+        mime_type: "text/markdown",
+        kind: "text",
+        size_bytes: 12,
+        text_content: "Unidad 1",
+        base64_content: null,
+        created_at: "x",
+      }],
+    });
+    const backup = await buildBackup(source, NOW);
+    const target = fakeDb();
+    const roundtripCounts = await restoreBackup(target, backup);
+    expect(roundtripCounts.deck_files).toBe(1);
+    expect(withoutSync(target.tables.deck_files)).toEqual(source.tables.deck_files);
   });
 
   test("restaura un respaldo v5 sin tablas de notas", async () => {

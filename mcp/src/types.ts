@@ -12,6 +12,17 @@ export interface DeckRow {
   folder_id: string | null;
 }
 
+export interface DeckFileRow {
+  deck_id: string;
+  name: string;
+  mime_type: string;
+  kind: "text" | "file";
+  size_bytes: number;
+  text_content: string | null;
+  base64_content: string | null;
+  created_at: string;
+}
+
 export interface TagRow {
   name: string;
 }
@@ -92,6 +103,7 @@ export interface SyncDocument {
   study_preferences: Record<string, StudyPreferencesRow>;
   folders: Record<string, FolderRow>;
   decks: Record<string, DeckRow>;
+  deck_files: Record<string, DeckFileRow>;
   tags: Record<string, TagRow>;
   cards: Record<string, CardRow>;
   review_logs: Record<string, ReviewLogRow>;

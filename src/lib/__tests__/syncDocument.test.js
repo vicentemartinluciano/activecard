@@ -123,3 +123,49 @@ test("notas y sus vínculos con carpetas, mazos y etiquetas se combinan y limpia
   expect(merged.document.note_folders).toEqual([["note1", "folder"], ["note2", "folder"]]);
   expect(merged.document.note_tags).toEqual([["note1", "tag:examen"]]);
 });
+
+test("deck_files se validan, normalizan desde documentos viejos, se combinan y se limpian al borrar su mazo", () => {
+  const base = document();
+  base.deck_files.f1 = {
+    deck_id: "deck",
+    name: "guia.md",
+    mime_type: "text/markdown",
+    kind: "text",
+    size_bytes: 12,
+    text_content: "Ideas clave",
+    base64_content: null,
+    created_at: now,
+  };
+  expect(validateDocument(base)).toBe(base);
+
+  const legacy = clone(base);
+  delete legacy.deck_files;
+  expect(validateDocument(legacy).deck_files).toEqual({});
+
+  const invalid = clone(base);
+  invalid.deck_files.f1.base64_content = null;
+  invalid.deck_files.f1.text_content = "";
+  expect(() => validateDocument(invalid)).toThrow();
+
+  const local = clone(base);
+  local.deck_files.f2 = {
+    deck_id: "deck",
+    name: "esquema.pdf",
+    mime_type: "application/pdf",
+    kind: "file",
+    size_bytes: 3,
+    text_content: null,
+    base64_content: "UERG",
+    created_at: now,
+  };
+  const remote = clone(base);
+  const combined = mergeDocuments(base, local, remote);
+  expect(Object.keys(combined.document.deck_files).sort()).toEqual(["f1", "f2"]);
+
+  const removedDeckRemote = clone(base);
+  delete removedDeckRemote.decks.deck;
+  delete removedDeckRemote.cards.card;
+  delete removedDeckRemote.deck_files.f1;
+  const cleaned = mergeDocuments(base, local, removedDeckRemote);
+  expect(cleaned.document.deck_files).toEqual({});
+});

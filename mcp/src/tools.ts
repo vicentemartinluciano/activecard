@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { canMoveFolder, flattenFolders, folderPath } from "../../src/lib/folderTree";
 import { compileGeneratedBack } from "../../src/lib/generatedCardFormat";
@@ -9,10 +10,12 @@ import { countStreak } from "../../src/lib/streak";
 import { canonical } from "../../src/lib/syncDocument";
 import type { McpToolDefinition } from "./protocol";
 import type { ActiveCardStore } from "./store";
-import type { CardRow, DeckRow, FolderRow, LinkPair, NoteRow, SyncDocument } from "./types";
+import type { CardRow, DeckFileRow, DeckRow, FolderRow, LinkPair, NoteRow, SyncDocument } from "./types";
 
 const DEFAULT_MAX_REVIEWS = 40;
 const DEFAULT_MAX_NEW = 15;
+const MAX_DECK_FILES = 6;
+const MAX_DECK_FILE_BYTES = 10 * 1024 * 1024;
 const RECALL_POINTS: Record<"good" | "hard" | "again", number> = { good: 1, hard: 0.5, again: 0 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -408,9 +411,27 @@ function serializeCard(doc: SyncDocument, id: string, card: CardRow) {
   };
 }
 
+function serializeDeckFileSummary(doc: SyncDocument, id: string, file: DeckFileRow) {
+  const rawExcerpt = file.kind === "text" && file.text_content
+    ? file.text_content.replace(/\s+/g, " ").trim().slice(0, 240)
+    : "";
+  return {
+    id,
+    deckId: file.deck_id,
+    deckName: doc.decks[file.deck_id]?.name || "",
+    name: file.name,
+    mimeType: file.mime_type,
+    kind: file.kind,
+    sizeBytes: file.size_bytes,
+    createdAt: file.created_at,
+    ...(rawExcerpt ? { excerpt: rawExcerpt } : {}),
+  };
+}
+
 function serializeDeck(doc: SyncDocument, id: string, deck: DeckRow, now: Date) {
   const endMs = endOfDay(now).getTime();
   const cards = Object.values(doc.cards).filter((c) => c.deck_id === id);
+  const fileCount = Object.values(doc.deck_files || {}).filter((f) => f.deck_id === id).length;
   const activeCards = cards.filter((c) => !c.suspended);
   const dueCount =
     deck.priority > 0 ? activeCards.filter((c) => Date.parse(c.due) <= endMs).length : 0;
@@ -430,6 +451,7 @@ function serializeDeck(doc: SyncDocument, id: string, deck: DeckRow, now: Date) 
     cardCount: cards.length,
     activeCardCount: activeCards.length,
     dueCount,
+    fileCount,
     tagNames,
   };
 }
@@ -466,6 +488,9 @@ function deleteDeckFromDoc(doc: SyncDocument, deckId: string): number {
     .map(([id]) => id);
   for (const cardId of cardIds) {
     deleteCardFromDoc(doc, cardId);
+  }
+  for (const [fileId, file] of Object.entries(doc.deck_files || {})) {
+    if (file.deck_id === deckId) delete doc.deck_files[fileId];
   }
   doc.deck_tags = doc.deck_tags.filter(([did]) => did !== deckId);
   doc.note_decks = doc.note_decks.filter(([, did]) => did !== deckId);
@@ -909,6 +934,58 @@ function executeSingleAction(
       return { type, entityType: "note", id: noteId, deleted: true };
     }
 
+    case "attach_deck_file": {
+      const deckId = resolveRefId(rawAction.deckId, ctx.refMap);
+      if (!doc.decks[deckId]) throw new Error(`El mazo ${deckId} no existe.`);
+      const existingCount = Object.values(doc.deck_files || {}).filter((f) => f.deck_id === deckId).length;
+      if (existingCount >= MAX_DECK_FILES) {
+        throw new Error(`Cada mazo admite hasta ${MAX_DECK_FILES} archivos.`);
+      }
+      const name = asOptionalString(rawAction.name)?.trim() || "";
+      if (!name) throw new Error("attach_deck_file requiere un nombre de archivo válido.");
+      const kind = rawAction.kind === "text" || rawAction.kind === "file" ? rawAction.kind : null;
+      if (!kind) throw new Error("attach_deck_file requiere kind 'text' o 'file'.");
+      const mimeType = asOptionalString(rawAction.mimeType)?.trim() || (kind === "text" ? "text/plain" : "application/octet-stream");
+      const textContent = kind === "text" ? asOptionalString(rawAction.textContent) ?? "" : null;
+      const base64Content = kind === "file" ? asOptionalString(rawAction.base64Content) ?? "" : null;
+      if (kind === "text" && !textContent) {
+        throw new Error("attach_deck_file con kind 'text' requiere textContent no vacío.");
+      }
+      if (kind === "file" && !base64Content) {
+        throw new Error("attach_deck_file con kind 'file' requiere base64Content no vacío.");
+      }
+      const sizeBytes = kind === "text"
+        ? Buffer.byteLength(textContent || "", "utf8")
+        : Math.round(((base64Content || "").length * 3) / 4);
+      if (sizeBytes > MAX_DECK_FILE_BYTES) {
+        throw new Error(`"${name}" supera el límite de ~10 MB por archivo.`);
+      }
+      const id = `mcp-file-${randomUUID()}`;
+      doc.deck_files[id] = {
+        deck_id: deckId,
+        name,
+        mime_type: mimeType,
+        kind,
+        size_bytes: sizeBytes,
+        text_content: textContent,
+        base64_content: base64Content,
+        created_at: ctx.nowIso,
+      };
+      registerRef(id);
+      return { type, entityType: "deck_file", id, deckId, name, mimeType, kind, sizeBytes };
+    }
+
+    case "delete_deck_file": {
+      const fileId = resolveRefId(rawAction.fileId, ctx.refMap);
+      const file = doc.deck_files[fileId];
+      if (!file) throw new Error(`El archivo ${fileId} no existe.`);
+      if (rawAction.confirmDelete !== true) {
+        throw new Error("delete_deck_file requiere confirmDelete: true.");
+      }
+      delete doc.deck_files[fileId];
+      return { type, entityType: "deck_file", id: fileId, deckId: file.deck_id, deleted: true };
+    }
+
     case "update_daily_limits": {
       const current = readDailyLimits(doc);
       const maxReviews =
@@ -954,6 +1031,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
           counts: {
             folders: Object.keys(ws.document.folders).length,
             decks: Object.keys(ws.document.decks).length,
+            deckFiles: Object.keys(ws.document.deck_files || {}).length,
             cards: Object.keys(ws.document.cards).length,
             notes: Object.keys(ws.document.notes).length,
             reviewLogs: Object.keys(ws.document.review_logs).length,
@@ -1051,6 +1129,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
           counts: {
             folders: Object.keys(doc.folders).length,
             decks: Object.keys(doc.decks).length,
+            deckFiles: Object.keys(doc.deck_files || {}).length,
             cards: Object.keys(doc.cards).length,
             notes: Object.keys(doc.notes).length,
           },
@@ -1061,11 +1140,11 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_list_library",
       description:
-        "Lista carpetas (jerárquicas), mazos, tarjetas, notas y etiquetas de la biblioteca con filtros.",
+        "Lista carpetas (jerárquicas), mazos, tarjetas, notas, archivos de mazos y etiquetas de la biblioteca con filtros.",
       inputSchema: {
         type: "object",
         properties: {
-          entity: { type: "string", enum: ["all", "folders", "decks", "cards", "notes", "tags"], default: "all" },
+          entity: { type: "string", enum: ["all", "folders", "decks", "deck_files", "cards", "notes", "tags"], default: "all" },
           folderId: { type: "string" },
           deckId: { type: "string" },
           tag: { type: "string" },
@@ -1151,6 +1230,15 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
             .slice(0, limit);
         }
 
+        if (entity === "deck_files" || (entity === "all" && Object.keys(doc.deck_files || {}).length > 0)) {
+          let files = Object.entries(doc.deck_files || {})
+            .sort(([, a], [, b]) => b.created_at.localeCompare(a.created_at))
+            .map(([id, file]) => serializeDeckFileSummary(doc, id, file));
+          if (deckFilter) files = files.filter((f) => f.deckId === deckFilter);
+          if (folderFilter) files = files.filter((f) => doc.decks[f.deckId]?.folder_id === folderFilter);
+          out.deckFiles = files.slice(0, limit);
+        }
+
         return out;
       },
     },
@@ -1158,12 +1246,12 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_search",
       description:
-        "Búsqueda normalizada (sin tildes ni mayúsculas) sobre carpetas, mazos, tarjetas (texto plano) y notas.",
+        "Búsqueda normalizada (sin tildes ni mayúsculas) sobre carpetas, mazos, tarjetas (texto plano), notas y archivos adjuntos de mazos.",
       inputSchema: {
         type: "object",
         properties: {
           query: { type: "string" },
-          scope: { type: "string", enum: ["all", "folders", "decks", "cards", "notes"], default: "all" },
+          scope: { type: "string", enum: ["all", "folders", "decks", "cards", "notes", "deck_files"], default: "all" },
           limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
         },
         required: ["query"],
@@ -1220,6 +1308,16 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
             .map(([id, note]) => serializeNoteSummary(doc, id, note));
         }
 
+        if (scope === "all" || scope === "deck_files") {
+          const matchedFiles = Object.entries(doc.deck_files || {})
+            .filter(([, file]) => matches(file.name) || (file.text_content ? matches(file.text_content) : false))
+            .slice(0, limit)
+            .map(([id, file]) => serializeDeckFileSummary(doc, id, file));
+          if (scope === "deck_files" || matchedFiles.length > 0) {
+            result.deckFiles = matchedFiles;
+          }
+        }
+
         return result;
       },
     },
@@ -1227,13 +1325,15 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_read_entity",
       description:
-        "Lee el detalle completo de una carpeta, mazo, tarjeta, nota o chat del Gimnasio, incluyendo notas heredadas o historial de repasos.",
+        "Lee el detalle completo de una carpeta, mazo (con notas y archivos adjuntos), tarjeta, nota, archivo de mazo o chat del Gimnasio.",
       inputSchema: {
         type: "object",
         properties: {
-          entityType: { type: "string", enum: ["folder", "deck", "card", "note", "gym_chat"] },
+          entityType: { type: "string", enum: ["folder", "deck", "deck_file", "card", "note", "gym_chat"] },
           id: { type: "string" },
           includeCards: { type: "boolean", default: true },
+          includeBase64: { type: "boolean", default: false },
+          maxChars: { type: "integer", minimum: 1000, maximum: 200000, default: 60000 },
           reviewLimit: { type: "integer", minimum: 1, maximum: 100, default: 20 },
         },
         required: ["entityType", "id"],
@@ -1291,6 +1391,10 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
                 })
                 .map(([cid, c]) => serializeCard(doc, cid, c))
             : undefined;
+          const files = Object.entries(doc.deck_files || {})
+            .filter(([, f]) => f.deck_id === id)
+            .sort(([, a], [, b]) => b.created_at.localeCompare(a.created_at))
+            .map(([fid, f]) => serializeDeckFileSummary(doc, fid, f));
           return {
             entityType,
             revision: ws.revision,
@@ -1300,7 +1404,30 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
                 ? folderPath(folders, deck.folder_id).map((p) => ({ id: p.id, name: p.name }))
                 : [],
               notes: notesForDeck(doc, id),
+              files,
               ...(cards ? { cards } : {}),
+            },
+          };
+        }
+
+        if (entityType === "deck_file") {
+          const file = doc.deck_files?.[id];
+          if (!file) throw new Error(`No existe el archivo de mazo ${id}.`);
+          const includeBase64 = args.includeBase64 === true;
+          const maxChars = asLimit(args.maxChars, 60000, 200000);
+          const rawText = typeof file.text_content === "string" ? file.text_content : null;
+          const truncated = Boolean(rawText && rawText.length > maxChars);
+          return {
+            entityType,
+            revision: ws.revision,
+            deckFile: {
+              ...serializeDeckFileSummary(doc, id, file),
+              ...(file.kind === "text"
+                ? { textContent: rawText ? rawText.slice(0, maxChars) : "", truncated }
+                : {
+                    hasBase64: Boolean(file.base64_content),
+                    ...(includeBase64 ? { base64Content: file.base64_content || "" } : {}),
+                  }),
             },
           };
         }
@@ -1448,14 +1575,14 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_apply_action",
       description:
-        "Aplica una acción atómica validada sobre carpetas, mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Devuelve undoToken si modifica la nube.",
+        "Aplica una acción atómica validada sobre carpetas, mazos, archivos de mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Devuelve undoToken si modifica la nube.",
       inputSchema: {
         type: "object",
         properties: {
           action: {
             type: "object",
             description:
-              "Objeto con `type` (create_folder, rename_folder, move_folder, delete_folder, create_deck, update_deck, delete_deck, create_card, update_card, delete_card, create_note, update_note, delete_note, update_daily_limits) y sus campos.",
+              "Objeto con `type` (create_folder, rename_folder, move_folder, delete_folder, create_deck, update_deck, delete_deck, attach_deck_file, delete_deck_file, create_card, update_card, delete_card, create_note, update_note, delete_note, update_daily_limits) y sus campos.",
           },
           dryRun: { type: "boolean", default: false },
         },

@@ -1,4 +1,5 @@
 import { getCard } from "../../db/cards";
+import { listDeckFilesForDecks } from "../../db/deckFiles";
 import { listDecks } from "../../db/decks";
 import { listFolders } from "../../db/folders";
 import { callOpenAIJson } from "../openai";
@@ -8,6 +9,13 @@ jest.mock("../../db/cards", () => ({
   getCard: jest.fn(),
   listAllCardsForSearch: jest.fn(),
 }));
+jest.mock("../../db/deckFiles", () => {
+  const actual = jest.requireActual("../../db/deckFiles");
+  return {
+    ...actual,
+    listDeckFilesForDecks: jest.fn(),
+  };
+});
 jest.mock("../../db/decks", () => ({ listDecks: jest.fn() }));
 jest.mock("../../db/folders", () => ({ listFolders: jest.fn() }));
 jest.mock("../openai", () => ({ callOpenAIJson: jest.fn(), REASONING: { chat: "high" } }));
@@ -16,6 +24,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   listDecks.mockResolvedValue([{ id: 2, name: "Administración" }]);
   listFolders.mockResolvedValue([]);
+  listDeckFilesForDecks.mockResolvedValue([]);
   getCard.mockImplementation(async (id) => id === 9 ? {
     id: 9,
     deck_id: 2,
@@ -116,4 +125,28 @@ test("impide borrar desde una carpeta un mazo que no le pertenece", async () => 
   await expect(runGymAssistant({
     messages: [{ role: "user", text: "Borrá Marketing" }],
   })).rejects.toThrow(/mazo ajeno/);
+});
+
+test("inyecta automáticamente archivos del mazo de origen y permite excluirlos por ID", async () => {
+  listDeckFilesForDecks.mockResolvedValue([
+    { id: 30, deck_id: 2, name: "programa.md", mime_type: "text/markdown", kind: "text", size_bytes: 20, text_content: "Porter y cadena de valor", base64_content: null },
+    { id: 31, deck_id: 2, name: "slides.pdf", mime_type: "application/pdf", kind: "file", size_bytes: 3, text_content: null, base64_content: "UERG" },
+  ]);
+  callOpenAIJson.mockResolvedValue({ message: "Listo.", action: null });
+
+  await runGymAssistant({
+    originCard: { id: 9, deck_id: 2, front: "F", back: "B" },
+    messages: [{ role: "user", text: "Explicame con los apuntes del mazo" }],
+    excludedDeckFileIds: [31],
+  });
+
+  expect(listDeckFilesForDecks).toHaveBeenCalledWith([2]);
+  const call = callOpenAIJson.mock.calls[0][0];
+  expect(call.system).toContain("ARCHIVOS DEL MAZO EN CONTEXTO");
+  expect(call.system).toContain("programa.md");
+  expect(call.system).not.toContain("slides.pdf");
+  const lastTurn = call.messages[call.messages.length - 1];
+  expect(lastTurn.content).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: "input_text", text: expect.stringContaining("Porter y cadena de valor") }),
+  ]));
 });

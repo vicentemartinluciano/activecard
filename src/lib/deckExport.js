@@ -15,6 +15,7 @@ export async function buildDeckExport(db, deckId, now = new Date()) {
       app: BACKUP_APP, version: BACKUP_VERSION, kind: "deck", exportedAt: now.toISOString(),
       folders: [],
       decks: [{ id: 1, name: deck.name, icon: deck.icon, priority: 100, folder_id: null, created_at: now.toISOString() }],
+      deck_files: [],
       cards: cards.map((card, index) => ({
         id: index + 1, deck_id: 1, front: card.front, back: card.back, source: "manual",
         origin_card_id: null, created_at: now.toISOString(), ...newCardState(now),

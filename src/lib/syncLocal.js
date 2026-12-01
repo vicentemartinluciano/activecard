@@ -34,7 +34,7 @@ async function installDocument(tx, doc, current) {
     let nextId = current[table].reduce((maximum, row) => Math.max(maximum, row.id), 0);
     maps[table] = new Map(Object.keys(doc[table]).sort().map((id) => [id, previous.get(id) || ++nextId]));
   }
-  for (const table of ["note_tags", "note_folders", "note_decks", "notes", "gym_messages", "gym_chats", "connections", "review_logs", "deck_tags", "cards", "tags", "decks", "folders", "study_preferences"]) await tx.execAsync(`DELETE FROM ${table}`);
+  for (const table of ["note_tags", "note_folders", "note_decks", "notes", "gym_messages", "gym_chats", "connections", "review_logs", "deck_tags", "cards", "tags", "deck_files", "decks", "folders", "study_preferences"]) await tx.execAsync(`DELETE FROM ${table}`);
   for (const [table, columns] of Object.entries(COLUMNS)) {
     for (const [id, row] of Object.entries(doc[table])) {
       const values = columns.map((column) =>

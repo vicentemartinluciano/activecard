@@ -17,6 +17,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { createCard, deleteCard, getCard, updateCardText } from "../db/cards";
+import { listDeckFilesMeta } from "../db/deckFiles";
 import { saveConnection } from "../db/connections";
 import { createDeck, deleteDeck, getDeck, listDecks, renameDeck, setDeckFolder } from "../db/decks";
 import { createFolder, deleteFolder, getFolder, renameFolder } from "../db/folders";
@@ -102,6 +103,38 @@ function SourcePills({ items = [], onRemove }) {
           <Text style={styles.attachmentTitle} numberOfLines={1}>{item.name}</Text>
           {onRemove ? (
             <Pressable onPress={() => onRemove(index)} hitSlop={8}>
+              <Feather name="x" size={15} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+function DeckFilePills({ items = [], onRemove }) {
+  if (!items.length) return null;
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.attachmentScroller}
+      contentContainerStyle={styles.attachmentRow}
+    >
+      {items.map((item) => (
+        <View key={`deck-file-${item.id}`} style={styles.sourcePill}>
+          <Feather name={item.mime_type?.startsWith("image/") ? "image" : "paperclip"} size={14} color="#9BB4FF" />
+          <View style={styles.attachmentCopy}>
+            <Text style={styles.attachmentTitle} numberOfLines={1}>{item.name}</Text>
+            <Text style={styles.attachmentDeck} numberOfLines={1}>{item.deckName ? `Mazo · ${item.deckName}` : "Archivo del mazo"}</Text>
+          </View>
+          {onRemove ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Excluir ${item.name} de esta charla`}
+              onPress={() => onRemove(item.id)}
+              hitSlop={8}
+            >
               <Feather name="x" size={15} color={colors.textMuted} />
             </Pressable>
           ) : null}
@@ -256,6 +289,8 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
   const [attachmentSheetOpen, setAttachmentSheetOpen] = useState(false);
   const [attachments, setAttachments] = useState([]);
   const [sourceAttachments, setSourceAttachments] = useState([]);
+  const [deckContextFiles, setDeckContextFiles] = useState([]);
+  const [excludedDeckFileIds, setExcludedDeckFileIds] = useState([]);
   const [destructiveMessage, setDestructiveMessage] = useState(null);
   const [destructiveText, setDestructiveText] = useState("");
   const scrollRef = useRef(null);
@@ -367,6 +402,7 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
       setInput("");
       setAttachments([]);
       setSourceAttachments([]);
+      setExcludedDeckFileIds([]);
       setSession({
         id: null,
         title: "Nueva charla",
@@ -381,6 +417,61 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
       clearTimeout(saveTimer.current);
     };
   }, [card?.back, card?.front, originCardId, persistentChatId]);
+
+  useEffect(() => {
+    setExcludedDeckFileIds([]);
+  }, [persistentChatId, originCardId]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const deckIds = new Set();
+      if (Number.isInteger(Number(card?.deck_id)) && Number(card.deck_id) > 0) {
+        deckIds.add(Number(card.deck_id));
+      } else if (session?.origin_card_id) {
+        try {
+          const originRow = await getCard(session.origin_card_id);
+          if (Number.isInteger(Number(originRow?.deck_id)) && Number(originRow.deck_id) > 0) {
+            deckIds.add(Number(originRow.deck_id));
+          }
+        } catch {}
+      }
+      for (const item of attachments) {
+        const id = Number(item?.deck_id || item?.deckId);
+        if (Number.isInteger(id) && id > 0) deckIds.add(id);
+      }
+      for (const msg of messages) {
+        for (const item of msg?.metadata?.attachments || []) {
+          const id = Number(item?.deckId || item?.deck_id);
+          if (Number.isInteger(id) && id > 0) deckIds.add(id);
+        }
+      }
+      if (!deckIds.size) {
+        if (alive) setDeckContextFiles([]);
+        return;
+      }
+      const [fileLists, allDecks] = await Promise.all([
+        Promise.all([...deckIds].map((id) => listDeckFilesMeta(id).catch(() => []))),
+        listDecks().catch(() => []),
+      ]);
+      if (!alive) return;
+      const deckNameById = Object.fromEntries((allDecks || []).map((d) => [d.id, d.name]));
+      const byId = new Map();
+      for (const list of fileLists) {
+        for (const row of list || []) {
+          if (!byId.has(row.id)) {
+            byId.set(row.id, { ...row, deckName: deckNameById[row.deck_id] || "" });
+          }
+        }
+      }
+      setDeckContextFiles([...byId.values()]);
+    })().catch(() => {
+      if (alive) setDeckContextFiles([]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [attachments, card?.deck_id, messages, session?.origin_card_id]);
 
   useEffect(() => {
     const show = Keyboard.addListener(
@@ -462,7 +553,7 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
         setSession((current) => ({ ...current, title }));
       }
       const origin = card || (chat.origin_card_id ? await getCard(chat.origin_card_id) : null);
-      const turn = await runGymAssistant({ originCard: origin, messages: next });
+      const turn = await runGymAssistant({ originCard: origin, messages: next, excludedDeckFileIds });
       await appendAssistant(turn, chat);
     } catch (e) {
       setError(e.message || String(e));
@@ -495,6 +586,7 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
         cardId,
         intent: action.intent,
         instruction: action.instruction,
+        excludedDeckFileIds,
       });
       await appendAssistant(turn);
       const completedChoice = { ...action, selectedCardId: cardId };
@@ -826,6 +918,10 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
         ]}
       >
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      <DeckFilePills
+        items={deckContextFiles.filter((item) => !excludedDeckFileIds.includes(item.id))}
+        onRemove={(id) => setExcludedDeckFileIds((current) => (current.includes(id) ? current : [...current, id]))}
+      />
       <AttachmentPills
         items={attachments}
         onRemove={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}

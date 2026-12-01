@@ -305,6 +305,19 @@ export async function applyAdditiveImport(db, incomingBackup, selection, plan) {
       maps.decks.set(Number(deck.id), newId);
       counts.decks += 1;
     }
+    const copiedFilesByDeck = new Map();
+    for (const file of incoming.deck_files || []) {
+      const targetDeckId = maps.decks.get(Number(file.deck_id));
+      if (!targetDeckId) continue;
+      const countForDeck = copiedFilesByDeck.get(targetDeckId) || 0;
+      if (countForDeck >= 6) continue;
+      await insertRow(db, "deck_files", {
+        ...without(file, "id", "deck_id"),
+        deck_id: targetDeckId,
+      });
+      copiedFilesByDeck.set(targetDeckId, countForDeck + 1);
+      counts.deck_files = (counts.deck_files || 0) + 1;
+    }
 
     const neededTagIds = new Set([
       ...incoming.deck_tags

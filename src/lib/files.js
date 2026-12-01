@@ -2,8 +2,10 @@
 // En Android el picker muestra también Google Drive como proveedor,
 // así que los documentos del Drive entran por acá (exportados a PDF/texto).
 
-import * as DocumentPicker from "expo-document-picker";
 import { Platform } from "react-native";
+
+export const MAX_DECK_FILES = 6;
+export const MAX_DECK_FILE_BYTES = 10 * 1024 * 1024;
 
 export function base64FromArrayBuffer(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -13,6 +15,22 @@ export function base64FromArrayBuffer(buffer) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+export function estimateTextBytes(text) {
+  const value = String(text || "");
+  if (typeof TextEncoder === "function") {
+    return new TextEncoder().encode(value).length;
+  }
+  return value.length;
+}
+
+export function formatFileSize(bytes) {
+  const size = Math.max(0, Number(bytes) || 0);
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} KB`;
+  const mb = size / (1024 * 1024);
+  return `${mb.toFixed(1).replace(".", ",")} MB`;
 }
 
 async function readUri(uri, { asBase64 }) {
@@ -59,7 +77,49 @@ function fileMimeType(asset, name) {
   return MIME_BY_EXTENSION[extension] || "application/octet-stream";
 }
 
+export async function pickDeckFiles({
+  maxCount = MAX_DECK_FILES,
+  maxBytes = MAX_DECK_FILE_BYTES,
+} = {}) {
+  const cap = Math.max(0, Number(maxCount) || 0);
+  if (cap === 0) {
+    throw new Error(`Cada mazo admite hasta ${MAX_DECK_FILES} archivos.`);
+  }
+  const DocumentPicker = await import("expo-document-picker");
+  const result = await DocumentPicker.getDocumentAsync({
+    type: GYM_FILE_TYPES,
+    copyToCacheDirectory: true,
+    multiple: cap > 1,
+  });
+  if (result.canceled || !result.assets?.length) return [];
+
+  const files = [];
+  for (const asset of result.assets.slice(0, cap)) {
+    const name = asset.name || "documento";
+    const mimeType = fileMimeType(asset, name);
+    const isText = mimeType.startsWith("text/") || /\.(txt|md)$/i.test(name);
+    if (isText) {
+      const text = await readUri(asset.uri, { asBase64: false });
+      if (!text.trim()) continue;
+      const sizeBytes = estimateTextBytes(text);
+      if (sizeBytes > maxBytes) {
+        throw new Error(`"${name}" supera el límite de ~10 MB por archivo.`);
+      }
+      files.push({ kind: "text", name, mimeType, sizeBytes, text, base64: null });
+      continue;
+    }
+    const base64 = await readUri(asset.uri, { asBase64: true });
+    const sizeBytes = Math.round((base64.length * 3) / 4);
+    if (sizeBytes > maxBytes) {
+      throw new Error(`"${name}" supera el límite de ~10 MB por archivo.`);
+    }
+    files.push({ kind: "file", name, mimeType, sizeBytes, text: null, base64 });
+  }
+  return files;
+}
+
 export async function pickGymFiles() {
+  const DocumentPicker = await import("expo-document-picker");
   const result = await DocumentPicker.getDocumentAsync({
     type: GYM_FILE_TYPES,
     copyToCacheDirectory: true,
@@ -91,6 +151,7 @@ export async function pickGymFiles() {
 //   { kind: 'pdf',  name, base64 } para PDF
 //   null si el usuario canceló.
 export async function pickStudyFile() {
+  const DocumentPicker = await import("expo-document-picker");
   const result = await DocumentPicker.getDocumentAsync({
     type: ["application/pdf", "text/plain", "text/markdown"],
     copyToCacheDirectory: true,

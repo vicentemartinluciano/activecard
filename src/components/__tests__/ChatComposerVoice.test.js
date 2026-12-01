@@ -85,6 +85,7 @@ jest.mock("../useSyncRefresh", () => ({
   useSyncRefresh: () => {},
 }));
 jest.mock("../../db/cards", () => ({ createCard: jest.fn(), deleteCard: jest.fn(), getCard: jest.fn(), updateCardText: jest.fn() }));
+jest.mock("../../db/deckFiles", () => ({ listDeckFilesMeta: jest.fn().mockResolvedValue([]) }));
 jest.mock("../../db/connections", () => ({ saveConnection: jest.fn() }));
 jest.mock("../../db/decks", () => ({
   createDeck: jest.fn(),

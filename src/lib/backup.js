@@ -6,13 +6,13 @@ import { validateFolderTree } from "./folderTree";
 
 export const BACKUP_APP = "activecard";
 // v2 agrega la tabla folders. v6 agrega notes, note_decks, note_folders y note_tags.
-// Los respaldos v1–v5 siguen siendo restaurables.
-export const BACKUP_VERSION = 6;
+// v7 agrega deck_files (archivos adjuntos por mazo). Los respaldos v1–v6 siguen siendo restaurables.
+export const BACKUP_VERSION = 7;
 
 // folders primero: aunque folder_id no tiene FK real, insertar padres antes
 // que hijos es la convención del restore.
 const TABLES = [
-  "folders", "decks", "tags", "deck_tags", "cards", "review_logs", "connections",
+  "folders", "decks", "deck_files", "tags", "deck_tags", "cards", "review_logs", "connections",
   "gym_chats", "gym_messages", "notes", "note_decks", "note_folders", "note_tags",
 ];
 
@@ -20,7 +20,7 @@ const TABLES = [
 const DELETE_ORDER = [
   "note_tags", "note_folders", "note_decks", "notes",
   "gym_messages", "gym_chats", "connections", "review_logs", "deck_tags",
-  "cards", "tags", "decks", "folders",
+  "cards", "tags", "deck_files", "decks", "folders",
 ];
 
 function parseMessageMetadata(value) {
@@ -116,7 +116,7 @@ export function validateBackup(backup) {
   if (backup.app !== BACKUP_APP) {
     throw new Error("Este archivo no es un respaldo de ActiveCard.");
   }
-  if (![1, 2, 3, 4, 5, BACKUP_VERSION].includes(backup.version)) {
+  if (![1, 2, 3, 4, 5, 6, BACKUP_VERSION].includes(backup.version)) {
     throw new Error(`Versión de respaldo no soportada (${backup.version}).`);
   }
   for (const table of TABLES) {
@@ -124,6 +124,7 @@ export function validateBackup(backup) {
     if (table === "folders" && backup.version === 1 && backup[table] === undefined) continue;
     if (["gym_chats", "gym_messages"].includes(table) && backup.version < 3 && backup[table] === undefined) continue;
     if (["notes", "note_decks", "note_folders", "note_tags"].includes(table) && backup.version < 6 && backup[table] === undefined) continue;
+    if (table === "deck_files" && backup.version < 7 && backup[table] === undefined) continue;
     if (!Array.isArray(backup[table])) {
       throw new Error(`El respaldo no tiene datos de "${table}".`);
     }
@@ -136,6 +137,7 @@ export function normalizeBackup(backup) {
   return {
     ...backup,
     folders: backup.folders || [],
+    deck_files: backup.deck_files || [],
     gym_chats: backup.gym_chats || [],
     gym_messages: backup.gym_messages || [],
     notes: (backup.notes || []).map((note) => (note && Object.hasOwn(note, "description") ? { ...note, description: String(note.description ?? "") } : note)),

@@ -5,6 +5,7 @@ export const COLUMNS = {
   study_preferences: ["max_reviews", "max_new"],
   folders: ["name", "created_at", "parent_id"],
   decks: ["name", "created_at", "priority", "icon", "folder_id"],
+  deck_files: ["deck_id", "name", "mime_type", "kind", "size_bytes", "text_content", "base64_content", "created_at"],
   tags: ["name"],
   cards: ["deck_id", "front", "back", "source", "origin_card_id", "created_at", ...FSRS_COLS, "starred", "position", "suspended"],
   review_logs: ["card_id", "rating", "mode", "reviewed_at"],
@@ -25,8 +26,8 @@ const LINK_TABLES = {
   note_tags: ["notes", "tags", "note_id", "tag_id"],
 };
 const REQUIRED = new Set(["deck_id", "card_id", "chat_id"]);
-const NUMBERS = new Set([...FSRS_COLS.filter((c) => !["due", "last_review"].includes(c)), "priority", "position", "starred", "suspended", "max_reviews", "max_new", "pinned"]);
-const NULLABLE = new Set(["parent_id", "folder_id", "origin_card_id", "hybrid_card_id", "last_review", "icon", "position", "transcript", "metadata"]);
+const NUMBERS = new Set([...FSRS_COLS.filter((c) => !["due", "last_review"].includes(c)), "priority", "position", "starred", "suspended", "max_reviews", "max_new", "pinned", "size_bytes"]);
+const NULLABLE = new Set(["parent_id", "folder_id", "origin_card_id", "hybrid_card_id", "last_review", "icon", "position", "transcript", "metadata", "text_content", "base64_content"]);
 export const canonical = (value) => JSON.stringify(value, (_, item) => {
   if (item && typeof item === "object" && !Array.isArray(item)) return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
   return item;
@@ -98,9 +99,9 @@ export function documentFromBackup(backup) {
 }
 export function validateDocument(doc) {
   const fail = () => { throw new Error("El contenido de sincronización no es válido. Tus datos locales siguen conservados."); };
-  // Los checkpoints y copias anteriores no tenían preferencias compartidas ni notas.
+  // Los checkpoints y copias anteriores no tenían preferencias compartidas, notas ni archivos de mazo.
   if (doc && typeof doc === "object") {
-    const defaults = { study_preferences: {}, notes: {}, note_decks: [], note_folders: [], note_tags: [] };
+    const defaults = { study_preferences: {}, deck_files: {}, notes: {}, note_decks: [], note_folders: [], note_tags: [] };
     if (Object.keys(defaults).some((key) => !Object.hasOwn(doc, key))) {
       doc = { ...doc };
       for (const [key, fallback] of Object.entries(defaults)) {
@@ -132,6 +133,11 @@ export function validateDocument(doc) {
       }
       if (table === "cards" && (!["manual", "ai", "hybrid"].includes(row.source) || ![0, 1].includes(row.starred) || ![0, 1].includes(row.suspended) || ![0, 1, 2, 3].includes(row.state))) fail();
       if (table === "notes" && ![0, 1].includes(row.pinned)) fail();
+      if (table === "deck_files") {
+        if (!["text", "file"].includes(row.kind) || !row.name.trim() || !row.mime_type.trim() || row.size_bytes > 15 * 1024 * 1024) fail();
+        if (row.kind === "text" && (typeof row.text_content !== "string" || !row.text_content.length)) fail();
+        if (row.kind === "file" && (typeof row.base64_content !== "string" || !row.base64_content.length)) fail();
+      }
       if (table === "study_preferences" && (id !== "dailyLimits" || !Number.isInteger(row.max_reviews) || row.max_reviews > 100 || !Number.isInteger(row.max_new) || row.max_new > 50)) fail();
       if (table === "review_logs" && (!["again", "hard", "good"].includes(row.rating) || !["daily", "quizlet"].includes(row.mode))) fail();
       if (table === "gym_messages") {
@@ -168,7 +174,7 @@ function units(doc) {
     links[linkTable] = {};
     for (const link of doc[linkTable]) (links[linkTable][link[0]] ||= []).push(link);
   }
-  for (const table of ["study_preferences", "folders", "decks", "tags", "cards", "gym_chats", "notes"]) {
+  for (const table of ["study_preferences", "folders", "decks", "deck_files", "tags", "cards", "gym_chats", "notes"]) {
     for (const [id, row] of Object.entries(doc[table])) {
       const unit = { row };
       if (table === "decks") unit.links = links.deck_tags[id] || [];

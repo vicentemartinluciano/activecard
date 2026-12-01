@@ -62,6 +62,12 @@ jest.mock('../../db/cards', () => ({ listCardsByDeck: jest.fn(), createCard: jes
 jest.mock('../../db/decks', () => ({ getDeck: jest.fn(), listTags: async () => [] }));
 jest.mock('../../db/folders', () => ({ listFolders: async () => [] }));
 jest.mock('../../db/notes', () => ({ listNotesForDeck: async () => [], createNote: jest.fn() }));
+jest.mock('../../db/deckFiles', () => ({
+  listDeckFilesMeta: async () => [],
+  addDeckFiles: jest.fn(),
+  deleteDeckFile: jest.fn(),
+  MAX_DECK_FILES: 6,
+}));
 jest.mock('../../db/progress', () => ({ getDeckDailyProgress: async () => null }));
 jest.mock('../../db/stats', () => ({ getDeckRecallScore: async () => null }));
 jest.mock('../../db/settings', () => ({ getSetting: async (_key, fallback) => fallback, listCardDrafts: jest.fn().mockResolvedValue([]), setSetting: jest.fn().mockResolvedValue() }));

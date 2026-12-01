@@ -301,4 +301,73 @@ describe("ActiveCard MCP Server", () => {
     expect(remote.peek().document.cards[cId]).toBeUndefined();
     expect(deckId).toBeTruthy();
   });
+
+  test("adjunta, lista, lee bajo demanda y elimina archivos de mazo con undo", async () => {
+    const nowMs = Date.parse("2026-12-01T15:00:00.000Z");
+    const remote = createMemoryRemote();
+    const store = createActiveCardStore({ remote, undoKey: "secret-key", now: () => nowMs });
+    const tools = Object.fromEntries(createActiveCardTools(store).map((t) => [t.name, t.handler]));
+
+    const createdDeck = await tools.activecard_apply_action({
+      action: { type: "create_deck", name: "Marketing Digital" },
+    });
+    const dId = createdDeck.result.id;
+
+    const textFile = await tools.activecard_apply_action({
+      action: {
+        type: "attach_deck_file",
+        deckId: dId,
+        name: "unidad1.md",
+        mimeType: "text/markdown",
+        kind: "text",
+        textContent: "Propuesta de valor y segmentación.",
+      },
+    });
+    const binFile = await tools.activecard_apply_action({
+      action: {
+        type: "attach_deck_file",
+        deckId: dId,
+        name: "teoria.pdf",
+        mimeType: "application/pdf",
+        kind: "file",
+        base64Content: "UERG",
+      },
+    });
+    const textFileId = textFile.result.id;
+    const binFileId = binFile.result.id;
+
+    const deckRead = await tools.activecard_read_entity({ entityType: "deck", id: dId });
+    expect(deckRead.deck.fileCount).toBe(2);
+    expect(deckRead.deck.files).toHaveLength(2);
+
+    const lib = await tools.activecard_list_library({ entity: "deck_files", deckId: dId });
+    expect(lib.deckFiles).toHaveLength(2);
+
+    const search = await tools.activecard_search({ query: "segmentacion", scope: "deck_files" });
+    expect(search.deckFiles.map((f) => f.id)).toEqual([textFileId]);
+
+    const readText = await tools.activecard_read_entity({ entityType: "deck_file", id: textFileId });
+    expect(readText.deckFile.textContent).toBe("Propuesta de valor y segmentación.");
+    expect(readText.deckFile.truncated).toBe(false);
+
+    const readBinMeta = await tools.activecard_read_entity({ entityType: "deck_file", id: binFileId });
+    expect(readBinMeta.deckFile.hasBase64).toBe(true);
+    expect(readBinMeta.deckFile.base64Content).toBeUndefined();
+
+    const readBinFull = await tools.activecard_read_entity({
+      entityType: "deck_file",
+      id: binFileId,
+      includeBase64: true,
+    });
+    expect(readBinFull.deckFile.base64Content).toBe("UERG");
+
+    const delRes = await tools.activecard_apply_action({
+      action: { type: "delete_deck_file", fileId: binFileId, confirmDelete: true },
+    });
+    expect(delRes.result.deleted).toBe(true);
+    expect(remote.peek().document.deck_files[binFileId]).toBeUndefined();
+
+    await tools.activecard_undo_action({ undoToken: delRes.undoToken });
+    expect(remote.peek().document.deck_files[binFileId].name).toBe("teoria.pdf");
+  });
 });

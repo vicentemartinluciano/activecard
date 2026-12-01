@@ -104,6 +104,9 @@ export function createSyncRemote({ fetcher = fetch, store = sessionStore, hash =
             const detail = String(failure?.message || "");
             const entries = Array.isArray(body?.p_manifest?.entries) ? body.p_manifest.entries : [];
             if (detail === "Invalid entry") {
+              if (entries.some(([table]) => table === "deck_files")) {
+                throw new Error("Falta actualizar Supabase para sincronizar archivos de mazos: ejecutá supabase/migrations/202612010001_activecard_deck_files.sql en el SQL Editor.");
+              }
               if (entries.some(([table]) => ["notes", "note_decks", "note_folders", "note_tags"].includes(table))) {
                 throw new Error("Falta actualizar Supabase para sincronizar Notas: ejecutá supabase/migrations/202611180001_activecard_notes.sql en el SQL Editor.");
               }

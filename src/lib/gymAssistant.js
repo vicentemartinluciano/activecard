@@ -1,4 +1,5 @@
 import { getCard, listAllCardsForSearch } from "../db/cards";
+import { deckFileToGymSource, listDeckFilesForDecks } from "../db/deckFiles";
 import { listDecks } from "../db/decks";
 import { listFolders } from "../db/folders";
 import { compileGeneratedBack } from "./generatedCardFormat";
@@ -203,6 +204,48 @@ function collectAttachedSources(messages) {
   return sources.slice(-6);
 }
 
+async function collectDeckContextFiles(originCard, attachedCards = [], messages = [], excludedDeckFileIds = []) {
+  const deckIds = new Set();
+  if (Number.isInteger(Number(originCard?.deck_id)) && Number(originCard.deck_id) > 0) {
+    deckIds.add(Number(originCard.deck_id));
+  }
+  for (const item of attachedCards || []) {
+    if (Number.isInteger(Number(item?.deckId)) && Number(item.deckId) > 0) {
+      deckIds.add(Number(item.deckId));
+    }
+  }
+  for (const message of messages || []) {
+    for (const attachment of message?.metadata?.attachments || []) {
+      if (Number.isInteger(Number(attachment?.deckId)) && Number(attachment.deckId) > 0) {
+        deckIds.add(Number(attachment.deckId));
+      }
+    }
+  }
+  if (!deckIds.size || typeof listDeckFilesForDecks !== "function") return [];
+  const excluded = new Set((excludedDeckFileIds || []).map(Number));
+  try {
+    const rows = await listDeckFilesForDecks([...deckIds]);
+    return (rows || [])
+      .filter((row) => row && !excluded.has(Number(row.id)))
+      .map(deckFileToGymSource)
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function mergeContextSources(attachedSources = [], deckFiles = []) {
+  const merged = [];
+  const seen = new Set();
+  for (const source of [...attachedSources, ...deckFiles]) {
+    const key = `${source?.name || ""}:${source?.base64?.length || source?.text?.length || 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(source);
+  }
+  return merged.slice(0, 6);
+}
+
 function sourceInput(sources) {
   if (!sources.length) return [];
   const content = [
@@ -231,7 +274,7 @@ function sourceInput(sources) {
   return [{ role: "user", content }];
 }
 
-function buildContext(originCard, decks, folders, attachedCards = [], extra = "") {
+function buildContext(originCard, decks, folders, attachedCards = [], extra = "", deckFiles = []) {
   const origin = originCard
     ? `\nTARJETA DE CONTEXTO:\nID ${originCard.id}, mazo ${originCard.deck_id}\nFrente: ${originCard.front}\nDorso: ${originCard.back}`
     : "\nLa charla empezó libre, sin tarjeta de origen.";
@@ -244,13 +287,16 @@ function buildContext(originCard, decks, folders, attachedCards = [], extra = ""
         `ID ${item.cardId}, mazo ${item.deckId}${item.deckName ? ` (${item.deckName})` : ""}\nFrente: ${clip(item.front, 900)}\nDorso: ${clip(item.back, 1800)}`
       ).join("\n\n")}`
     : "";
-  return `CATÁLOGO DE CARPETAS:\n${folderCatalog || "(sin carpetas)"}\n\nCATÁLOGO DE MAZOS:\n${catalog || "(sin mazos)"}${origin}${attached}${extra ? `\n\n${extra}` : ""}`;
+  const deckFilesNote = deckFiles.length
+    ? `\n\nARCHIVOS DEL MAZO EN CONTEXTO:\n${deckFiles.map((file) => `- ${file.name} (mazo ${file.deckId}, ${file.mimeType})`).join("\n")}`
+    : "";
+  return `CATÁLOGO DE CARPETAS:\n${folderCatalog || "(sin carpetas)"}\n\nCATÁLOGO DE MAZOS:\n${catalog || "(sin mazos)"}${origin}${attached}${deckFilesNote}${extra ? `\n\n${extra}` : ""}`;
 }
 
-async function callTurn(messages, originCard, decks, folders, attachedCards = [], attachedSources = [], extra = "", allowedCardIds = []) {
+async function callTurn(messages, originCard, decks, folders, attachedCards = [], attachedSources = [], extra = "", allowedCardIds = [], deckFiles = []) {
   const result = await callOpenAIJson({
-    system: `${GYM_ASSISTANT_SYSTEM}\n\n${buildContext(originCard, decks, folders, attachedCards, extra)}`,
-    messages: [...serializeMessages(messages), ...sourceInput(attachedSources)],
+    system: `${GYM_ASSISTANT_SYSTEM}\n\n${buildContext(originCard, decks, folders, attachedCards, extra, deckFiles)}`,
+    messages: [...serializeMessages(messages), ...sourceInput(mergeContextSources(attachedSources, deckFiles))],
     maxTokens: 3200,
     reasoningEffort: REASONING.chat,
   });
@@ -286,15 +332,16 @@ async function callTurn(messages, originCard, decks, folders, attachedCards = []
   return turn;
 }
 
-export async function runGymAssistant({ originCard = null, messages }) {
+export async function runGymAssistant({ originCard = null, messages, excludedDeckFileIds = [] }) {
   const [decks, folders] = await Promise.all([listDecks(), listFolders()]);
   const attachedCards = await collectAttachedCards(messages);
   const attachedSources = collectAttachedSources(messages);
+  const deckFiles = await collectDeckContextFiles(originCard, attachedCards, messages, excludedDeckFileIds);
   const allowedCardIds = [
     ...(originCard ? [originCard.id] : []),
     ...attachedCards.map((item) => item.cardId),
   ];
-  const first = await callTurn(messages, originCard, decks, folders, attachedCards, attachedSources, "", allowedCardIds);
+  const first = await callTurn(messages, originCard, decks, folders, attachedCards, attachedSources, "", allowedCardIds, deckFiles);
   if (first.action?.type !== "search_cards") return first;
 
   const allCards = await listAllCardsForSearch();
@@ -331,6 +378,7 @@ export async function runGymAssistant({ originCard = null, messages }) {
     instruction: first.action.instruction,
     decks,
     folders,
+    excludedDeckFileIds,
   });
 }
 
@@ -342,6 +390,7 @@ export async function resolveGymCardChoice({
   instruction = "",
   decks: providedDecks,
   folders: providedFolders,
+  excludedDeckFileIds = [],
 }) {
   const [card, decks, folders] = await Promise.all([
     getCard(cardId),
@@ -349,6 +398,7 @@ export async function resolveGymCardChoice({
     providedFolders || listFolders(),
   ]);
   if (!card) throw new Error("La tarjeta elegida ya no existe.");
+  const deckFiles = await collectDeckContextFiles(originCard, [{ deckId: card.deck_id }], messages, excludedDeckFileIds);
   const extra = `TARJETA ELEGIDA PARA ${intent}:\nID ${card.id}, mazo ${card.deck_id}\nFrente: ${card.front}\nDorso: ${card.back}\nPedido original: ${instruction}\nAhora respondé o prepará la acción correspondiente usando este ID real.`;
-  return callTurn(messages, originCard, decks, folders, [], collectAttachedSources(messages), extra, [card.id]);
+  return callTurn(messages, originCard, decks, folders, [], collectAttachedSources(messages), extra, [card.id], deckFiles);
 }

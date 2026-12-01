@@ -2,7 +2,7 @@ import { buildBackup } from "../backup";
 import { applyAdditiveImport, buildAdditiveImportPlan } from "../backupMerge";
 
 const TABLES = [
-  "folders", "decks", "tags", "deck_tags", "cards", "review_logs", "connections",
+  "folders", "decks", "deck_files", "tags", "deck_tags", "cards", "review_logs", "connections",
   "gym_chats", "gym_messages", "notes", "note_decks", "note_folders", "note_tags",
 ];
 
@@ -189,5 +189,30 @@ describe("importación acumulativa", () => {
     expect(db.tables.note_decks).toHaveLength(1);
     expect(db.tables.note_folders).toHaveLength(1);
     expect(db.tables.note_tags).toHaveLength(1);
+  });
+
+  test("importa archivos adjuntos del mazo cuando se incorpora un mazo nuevo", async () => {
+    const db = fakeDb(current);
+    const withFiles = {
+      ...incoming,
+      deck_files: [
+        {
+          id: 91,
+          deck_id: 20,
+          name: "apunte.md",
+          mime_type: "text/markdown",
+          kind: "text",
+          size_bytes: 16,
+          text_content: "Resumen Unidad 2",
+          base64_content: null,
+          created_at: "b",
+        },
+      ],
+    };
+    const plan = buildAdditiveImportPlan(current, withFiles);
+    const counts = await applyAdditiveImport(db, withFiles, plan.initialSelection, plan);
+    expect(counts.deck_files).toBe(1);
+    expect(db.tables.deck_files).toHaveLength(1);
+    expect(db.tables.deck_files[0].name).toBe("apunte.md");
   });
 });

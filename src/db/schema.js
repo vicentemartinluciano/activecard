@@ -274,6 +274,27 @@ export const MIGRATIONS = [
   `,
   // v12 — descripción opcional en notas (compatible con respaldos y sync previos).
   `ALTER TABLE notes ADD COLUMN description TEXT NOT NULL DEFAULT '';`,
+  // v13 — archivos de contexto adjuntos a cada mazo (para Gimnasio y MCP).
+  `
+  CREATE TABLE IF NOT EXISTS deck_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('text', 'file')),
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    text_content TEXT,
+    base64_content TEXT,
+    created_at TEXT NOT NULL,
+    sync_id TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_deck_files_deck ON deck_files(deck_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_deck_files_sync_id ON deck_files(sync_id);
+  CREATE TRIGGER IF NOT EXISTS deck_files_sync_identity AFTER INSERT ON deck_files
+    WHEN NEW.sync_id IS NULL BEGIN
+    UPDATE deck_files SET sync_id = lower(hex(randomblob(16))) WHERE id = NEW.id;
+  END;
+  `,
 ];
 
 // Aplica las migraciones pendientes sobre una conexión expo-sqlite (async).

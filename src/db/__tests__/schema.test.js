@@ -90,7 +90,7 @@ describe("migraciones de esquema", () => {
   });
 
   test("la migración v7 agrega charlas y mensajes persistentes", () => {
-    expect(MIGRATIONS).toHaveLength(12);
+    expect(MIGRATIONS).toHaveLength(13);
     expect(MIGRATIONS[6]).toContain("CREATE TABLE IF NOT EXISTS gym_chats");
     expect(MIGRATIONS[6]).toContain("CREATE TABLE IF NOT EXISTS gym_messages");
     expect(MIGRATIONS[6]).toContain("REFERENCES gym_chats(id) ON DELETE CASCADE");
@@ -105,6 +105,12 @@ describe("migraciones de esquema", () => {
 
   test("la migración v12 agrega descripción opcional a notas", () => {
     expect(MIGRATIONS[11]).toContain("ALTER TABLE notes ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  });
+
+  test("la migración v13 agrega archivos adjuntos por mazo con identidad de sync", () => {
+    expect(MIGRATIONS[12]).toContain("CREATE TABLE IF NOT EXISTS deck_files");
+    expect(MIGRATIONS[12]).toContain("REFERENCES decks(id) ON DELETE CASCADE");
+    expect(MIGRATIONS[12]).toContain("deck_files_sync_identity");
   });
 
   test("el esquema inicial define todas las tablas del plan", () => {

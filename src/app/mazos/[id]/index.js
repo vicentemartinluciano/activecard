@@ -7,6 +7,7 @@ import { LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, Vie
 import { databaseErrorMessage } from "../../../lib/databaseError";
 import ActionSheet from "../../../components/ActionSheet";
 import AssociatedNotesSection from "../../../components/AssociatedNotesSection";
+import DeckFilesSection from "../../../components/DeckFilesSection";
 import CardActions from "../../../components/CardActions";
 import { moveManagedCard, removeManagedCard } from "../../../lib/cardManagement";
 import DeckMoveSheet from "../../../components/DeckMoveSheet";
@@ -21,7 +22,7 @@ import PercentSlider from "../../../components/PercentSlider";
 import ProgressBar from "../../../components/ProgressBar";
 import Stagger from "../../../components/Stagger";
 import Toast from "../../../components/Toast";
-import { Button, Chip, EmptyState, Field, InlineAdd, Pill, Screen } from "../../../components/ui";
+import { Button, Chip, EmptyState, Field, InlineAdd, Pill, Screen, confirmAsync } from "../../../components/ui";
 import { useDesktopBeforeNavigate } from "../../../components/DesktopShell";
 import {
   createCard,
@@ -42,12 +43,14 @@ import {
   updateDeckPriority,
 } from "../../../db/decks";
 import { listFolders } from "../../../db/folders";
+import { addDeckFiles, deleteDeckFile, listDeckFilesMeta, MAX_DECK_FILES } from "../../../db/deckFiles";
 import { createNote, listNotesForDeck } from "../../../db/notes";
 import { getDeckDailyProgress } from "../../../db/progress";
 import { getDeckRecallScore } from "../../../db/stats";
 import { getSetting, setSetting, listCardDrafts } from "../../../db/settings";
 import { createCardAutosave, readCardDraft } from "../../../lib/cardAutosave";
 import { exportDeck } from "../../../lib/backupIO";
+import { pickDeckFiles } from "../../../lib/files";
 import { filterDeckCards } from "../../../lib/search";
 import { colors, font, glow, gradients, radius, spacing, type } from "../../../theme";
 
@@ -108,6 +111,8 @@ export default function DetalleMazo() {
   const [reordering, setReordering] = useState(false);
   const [cardMenu, setCardMenu] = useState(null);
   const [deckNotes, setDeckNotes] = useState([]);
+  const [deckFiles, setDeckFiles] = useState([]);
+  const [attachingFiles, setAttachingFiles] = useState(false);
   const allowNavigationRef = useRef(false);
   const savingDraftRef = useRef(false);
   const cardsRef = useRef(cards);
@@ -153,6 +158,7 @@ export default function DetalleMazo() {
         setProgress(await getDeckDailyProgress(deckId));
         setRecallScore(await getDeckRecallScore(deckId));
         setDeckNotes((await listNotesForDeck(deckId)).all);
+        setDeckFiles(await listDeckFilesMeta(deckId));
       }
       setLoadError("");
     } catch (error) {
@@ -199,6 +205,37 @@ export default function DetalleMazo() {
     });
     return unsubscribe;
   }, [activeId, commitDraft, navigation]);
+
+  const handleAttachDeckFiles = async () => {
+    if (attachingFiles || deckFiles.length >= MAX_DECK_FILES) return;
+    setAttachingFiles(true);
+    setEditError("");
+    try {
+      const picked = await pickDeckFiles({ maxCount: MAX_DECK_FILES - deckFiles.length });
+      if (picked.length) {
+        await addDeckFiles(deckId, picked);
+        setDeckFiles(await listDeckFilesMeta(deckId));
+      }
+    } catch (error) {
+      setEditError(databaseErrorMessage(error, "No pudimos adjuntar el archivo al mazo."));
+    } finally {
+      setAttachingFiles(false);
+    }
+  };
+
+  const handleDeleteDeckFile = async (file) => {
+    const ok = await confirmAsync(
+      "Quitar archivo",
+      `¿Querés quitar "${file.name}" de este mazo?`
+    );
+    if (!ok) return;
+    try {
+      await deleteDeckFile(file.id);
+      setDeckFiles(await listDeckFilesMeta(deckId));
+    } catch (error) {
+      setEditError(databaseErrorMessage(error, "No pudimos quitar el archivo del mazo."));
+    }
+  };
 
   const toggleStar = useCallback(async (cardId) => {
     const item = cardsRef.current.find((card) => card.id === cardId);
@@ -540,6 +577,14 @@ export default function DetalleMazo() {
                 setEditError(databaseErrorMessage(error, "No pudimos crear la nota."));
               }
             }}
+          />
+
+          <DeckFilesSection
+            files={deckFiles}
+            maxFiles={MAX_DECK_FILES}
+            busy={attachingFiles}
+            onAttach={handleAttachDeckFiles}
+            onDelete={handleDeleteDeckFile}
           />
 
           {cards.length > 0 ? (
