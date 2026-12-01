@@ -1,4 +1,4 @@
-import { DEFAULT_SOUND_VOLUME, normalizeSoundVolume, playSynthSound, SOUND_KINDS } from "./studySoundScript";
+import { DEFAULT_SOUND_VOLUME, normalizeSoundVolume, playSynthSound, SOUND_KINDS, warmAudioContext } from "./studySoundScript";
 
 export { DEFAULT_SOUND_VOLUME };
 
@@ -39,10 +39,14 @@ function getContext() {
 
 function unlockContext() {
   const ctx = getContext();
-  if (!ctx || ctx.state === "running") return;
-  try {
-    Promise.resolve(ctx.resume()).catch(() => {});
-  } catch {}
+  if (!ctx) return;
+  warmAudioContext(ctx);
+}
+
+export function warmStudySounds() {
+  if (!enabledCache) return false;
+  unlockContext();
+  return true;
 }
 
 function bindUnlockOnce() {
@@ -137,6 +141,10 @@ export function playStudySound(kind, { force = false, volume } = {}) {
 }
 
 export function registerStudySoundBridge() {
+  return () => {};
+}
+
+export function registerStudySoundWarmBridge() {
   return () => {};
 }
 

@@ -44,6 +44,59 @@ function HomeDeckArea({ children }) {
   return <View style={{ flex: 1, gap: Platform.OS === "web" ? 24 : 28 }}>{children}</View>;
 }
 
+function InProgressDeckRow({ deck, onOpen, onStudy }) {
+  const [mainHovered, setMainHovered] = useState(false);
+  const [playHovered, setPlayHovered] = useState(false);
+  const cardHovered = mainHovered || playHovered;
+  return (
+    <Card
+      level="high"
+      style={[styles.deckRow, styles.deckProgressCard, cardHovered && styles.deckProgressHovered]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Abrir mazo ${deck.name}`}
+        onHoverIn={() => setMainHovered(true)}
+        onHoverOut={() => setMainHovered(false)}
+        onPress={onOpen}
+        style={({ pressed }) => [
+          styles.deckProgressMain,
+          pressed && { opacity: 0.78 },
+        ]}
+      >
+        <View style={styles.deckIconBadge}>
+          <Feather name={deck.icon || "book"} size={20} color={colors.accentText} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.deckName} numberOfLines={2}>{deck.name}</Text>
+          <ProgressBar
+            pct={deck.progress.pct}
+            gradient={gradients.progress}
+            glowStyle={glow.green}
+            style={{ marginTop: 8 }}
+          />
+        </View>
+        <Text style={styles.deckPct}>{Math.round(deck.progress.pct)}%</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Continuar estudio de ${deck.name}`}
+        hitSlop={8}
+        onHoverIn={() => setPlayHovered(true)}
+        onHoverOut={() => setPlayHovered(false)}
+        onPress={onStudy}
+        style={({ pressed, hovered }) => [
+          styles.studyQuickBtn,
+          hovered && styles.studyQuickBtnHover,
+          pressed && { opacity: 0.75 },
+        ]}
+      >
+        <Feather name="play" size={15} color={colors.accentText} />
+      </Pressable>
+    </Card>
+  );
+}
+
 export default function Inicio() {
   const router = useRouter();
   const focused = useIsFocused();
@@ -257,49 +310,12 @@ export default function Inicio() {
               </Pressable>
             </View>
             {inProgressDecks.map((d) => (
-              <Card
+              <InProgressDeckRow
                 key={d.id}
-                level="high"
-                style={[styles.deckRow, styles.deckProgressCard]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Abrir mazo ${d.name}`}
-                  onPress={() => router.push(`/mazos/${d.id}`)}
-                  style={({ pressed, hovered }) => [
-                    styles.deckProgressMain,
-                    hovered && { backgroundColor: "rgba(255,255,255,0.03)" },
-                    pressed && { opacity: 0.78 },
-                  ]}
-                >
-                  <View style={styles.deckIconBadge}>
-                    <Feather name={d.icon || "book"} size={20} color={colors.accentText} />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.deckName} numberOfLines={2}>{d.name}</Text>
-                    <ProgressBar
-                      pct={d.progress.pct}
-                      gradient={gradients.progress}
-                      glowStyle={glow.green}
-                      style={{ marginTop: 8 }}
-                    />
-                  </View>
-                  <Text style={styles.deckPct}>{Math.round(d.progress.pct)}%</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Continuar estudio de ${d.name}`}
-                  hitSlop={8}
-                  onPress={() => router.push(`/mazos/${d.id}/estudiar`)}
-                  style={({ pressed, hovered }) => [
-                    styles.studyQuickBtn,
-                    hovered && styles.studyQuickBtnHover,
-                    pressed && { opacity: 0.75 },
-                  ]}
-                >
-                  <Feather name="play" size={15} color={colors.accentText} />
-                </Pressable>
-              </Card>
+                deck={d}
+                onOpen={() => router.push(`/mazos/${d.id}`)}
+                onStudy={() => router.push(`/mazos/${d.id}/estudiar`)}
+              />
             ))}
           </View>
         ) : null}
@@ -494,6 +510,11 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
     gap: 0,
     paddingRight: spacing.md,
+    overflow: "hidden",
+  },
+  deckProgressHovered: {
+    backgroundColor: "#151822",
+    borderColor: "rgba(155,180,255,0.28)",
   },
   deckProgressMain: {
     flex: 1,

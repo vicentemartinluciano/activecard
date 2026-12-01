@@ -1,6 +1,6 @@
 import Feather from "@expo/vector-icons/Feather";
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { listAllCardsForSearch } from "../db/cards";
 import { listDecks } from "../db/decks";
@@ -22,6 +22,7 @@ export default function CardAttachmentSheet({ visible, onClose, selected = [], o
   const [deckFilter, setDeckFilter] = useState(null);
   const [tagFilters, setTagFilters] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -82,6 +83,13 @@ export default function CardAttachmentSheet({ visible, onClose, selected = [], o
   const toggle = (id) => {
     setDraftIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   };
+  const hasFilters = Boolean(query.trim()) || folderFilter !== "all" || deckFilter !== null || tagFilters.length > 0;
+  const clearFilters = () => {
+    setQuery("");
+    setFolderFilter("all");
+    setDeckFilter(null);
+    setTagFilters([]);
+  };
   const confirm = () => {
     const byId = new Map([...selected, ...cards].map((card) => [card.id, card]));
     onConfirm(draftIds.map((id) => {
@@ -94,52 +102,101 @@ export default function CardAttachmentSheet({ visible, onClose, selected = [], o
 
   return (
     <ActionSheet visible={visible} onClose={onClose} title="Adjuntar tarjetas">
-      <View style={styles.search}>
-        <Feather name="search" size={17} color={colors.textMuted} />
+      <View style={[styles.search, searchFocused && styles.searchFocused]}>
+        <Feather name="search" size={17} color={searchFocused ? colors.accentText : colors.textMuted} />
         <Field
+          bare
           value={query}
           onChangeText={setQuery}
           placeholder="Buscar tarjetas…"
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
           style={styles.searchField}
         />
+        {query ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Limpiar búsqueda"
+            onPress={() => setQuery("")}
+            hitSlop={6}
+            style={styles.clearSearchBtn}
+          >
+            <Feather name="x" size={15} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
       </View>
-      <Text style={styles.filterLabel}>Carpeta</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-        <Chip label="Todas" active={folderFilter === "all"} onPress={() => selectFolder("all")} />
-        <Chip label="Sin carpeta" active={folderFilter === "loose"} onPress={() => selectFolder("loose")} />
-        {folders.map((folder) => (
-          <Chip key={folder.id} label={folder.name} active={Number(folderFilter) === folder.id} onPress={() => selectFolder(folder.id)} />
-        ))}
-      </ScrollView>
+
+      <View style={styles.filterSection}>
+        <Text style={styles.filterLabel}>Carpeta</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterRow}>
+          <Chip label="Todas" active={folderFilter === "all"} onPress={() => selectFolder("all")} style={styles.filterChip} />
+          <Chip label="Sin carpeta" active={folderFilter === "loose"} onPress={() => selectFolder("loose")} style={styles.filterChip} />
+          {folders.map((folder) => (
+            <Chip key={folder.id} label={folder.name} active={Number(folderFilter) === folder.id} onPress={() => selectFolder(folder.id)} style={styles.filterChip} />
+          ))}
+        </ScrollView>
+      </View>
+
       {visibleDecks.length ? (
-        <>
+        <View style={styles.filterSection}>
           <Text style={styles.filterLabel}>Mazo</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-            <Chip label="Todos" active={!deckFilter} onPress={() => setDeckFilter(null)} />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterRow}>
+            <Chip label="Todos" active={!deckFilter} onPress={() => setDeckFilter(null)} style={styles.filterChip} />
             {visibleDecks.map((deck) => (
-              <Chip key={deck.id} label={deck.name} active={deckFilter === deck.id} onPress={() => setDeckFilter(deck.id)} />
+              <Chip key={deck.id} label={deck.name} active={deckFilter === deck.id} onPress={() => setDeckFilter(deck.id)} style={styles.filterChip} />
             ))}
           </ScrollView>
-        </>
+        </View>
       ) : null}
+
       {visibleTags.length ? (
-        <>
+        <View style={styles.filterSection}>
           <Text style={styles.filterLabel}>Etiquetas</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterRow}>
             {visibleTags.map((tag) => (
-              <Chip key={tag.id} label={tag.name} active={tagFilters.includes(tag.id)} onPress={() => toggleTag(tag.id)} />
+              <Chip key={tag.id} label={tag.name} active={tagFilters.includes(tag.id)} onPress={() => toggleTag(tag.id)} style={styles.filterChip} />
             ))}
           </ScrollView>
-        </>
+        </View>
       ) : null}
+
+      <View style={styles.metaBar}>
+        <Text style={styles.metaCount}>
+          {visibleCards.length} {visibleCards.length === 1 ? "tarjeta" : "tarjetas"}
+        </Text>
+        <View style={styles.metaActions}>
+          {draftIds.length > 0 ? (
+            <Text style={styles.metaSelected}>
+              {draftIds.length} {draftIds.length === 1 ? "seleccionada" : "seleccionadas"}
+            </Text>
+          ) : null}
+          {hasFilters ? (
+            <Pressable accessibilityRole="button" onPress={clearFilters} hitSlop={6}>
+              <Text style={styles.metaClear}>Limpiar</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
       {loading ? (
         <ActivityIndicator color={colors.accent} style={styles.loading} />
       ) : (
-        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.list} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
           {visibleCards.map((card) => {
             const active = draftIds.includes(card.id);
             return (
-              <Pressable key={card.id} onPress={() => toggle(card.id)} style={styles.row}>
+              <Pressable
+                key={card.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => toggle(card.id)}
+                style={({ pressed, hovered }) => [
+                  styles.row,
+                  active && styles.rowActive,
+                  hovered && !active && styles.rowHovered,
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
                 <View style={[styles.check, active && styles.checkActive]}>
                   {active ? <Feather name="check" size={14} color="#FFFFFF" /> : null}
                 </View>
@@ -153,11 +210,14 @@ export default function CardAttachmentSheet({ visible, onClose, selected = [], o
           {visibleCards.length === 0 ? <Text style={styles.empty}>No encontré tarjetas.</Text> : null}
         </ScrollView>
       )}
-      <Button
-        label={draftIds.length ? `Adjuntar ${draftIds.length}` : "Elegí al menos una"}
-        onPress={confirm}
-        disabled={draftIds.length === 0}
-      />
+      <View style={styles.footer}>
+        <Button
+          label={draftIds.length ? `Adjuntar ${draftIds.length}` : "Elegí al menos una"}
+          kind={draftIds.length ? "primary" : "default"}
+          onPress={confirm}
+          disabled={draftIds.length === 0}
+        />
+      </View>
     </ActionSheet>
   );
 }
@@ -167,37 +227,120 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.cardBorder,
     backgroundColor: colors.pillBg,
   },
-  searchField: { flex: 1, borderWidth: 0, backgroundColor: "transparent", paddingHorizontal: 0 },
-  filterLabel: { ...type.label, marginTop: 2 },
-  filterRow: { gap: spacing.xs, paddingRight: spacing.md },
+  searchFocused: {
+    borderColor: colors.accent,
+    ...(Platform.OS === "web" ? { boxShadow: "0 0 0 3px rgba(70,104,232,0.18)" } : {}),
+  },
+  searchField: {
+    flex: 1,
+    minHeight: 40,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    paddingHorizontal: 0,
+    paddingVertical: 6,
+  },
+  clearSearchBtn: {
+    padding: 4,
+  },
+  filterSection: {
+    gap: 6,
+    marginTop: spacing.xs,
+    flexShrink: 0,
+  },
+  filterLabel: { ...type.label },
+  filterScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  filterRow: {
+    gap: spacing.xs,
+    paddingRight: spacing.md,
+    alignItems: "center",
+  },
+  filterChip: {
+    minHeight: 34,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  metaBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: spacing.xs,
+    paddingBottom: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.cardBorder,
+  },
+  metaCount: {
+    ...type.small,
+    color: colors.textMuted,
+  },
+  metaActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  metaSelected: {
+    ...type.small,
+    ...font(600),
+    color: colors.accentText,
+  },
+  metaClear: {
+    ...type.small,
+    ...font(600),
+    color: colors.textMuted,
+  },
   loading: { paddingVertical: spacing.xl },
-  list: { maxHeight: 330 },
+  list: {
+    flexShrink: 1,
+    maxHeight: 300,
+  },
+  listContent: {
+    gap: 4,
+    paddingVertical: spacing.xs,
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    paddingVertical: 11,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.cardBorder,
+    paddingVertical: 10,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  rowHovered: {
+    backgroundColor: colors.surfaceHigh,
+  },
+  rowActive: {
+    backgroundColor: "rgba(70,104,232,0.12)",
+    borderColor: "rgba(155,180,255,0.28)",
   },
   check: {
-    width: 24,
-    height: 24,
-    borderRadius: 8,
+    width: 22,
+    height: 22,
+    borderRadius: 7,
     borderWidth: 1,
     borderColor: colors.pillBorder,
     alignItems: "center",
     justifyContent: "center",
   },
   checkActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  copy: { flex: 1, gap: 2 },
-  front: { ...type.body, ...font(600), fontSize: 14 },
-  deck: { ...type.small, fontSize: 13 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  front: { ...type.body, ...font(600), fontSize: 14, lineHeight: 20 },
+  deck: { ...type.small, fontSize: 12.5, color: colors.textMuted },
   empty: { ...type.small, textAlign: "center", paddingVertical: spacing.xl },
+  footer: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.cardBorder,
+    paddingTop: spacing.sm,
+    marginTop: spacing.xs,
+  },
 });

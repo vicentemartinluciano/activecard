@@ -8,6 +8,7 @@ const VOLUME_KEY = "studySoundVolume";
 let enabledCache = true;
 let volumeCache = DEFAULT_SOUND_VOLUME;
 let activeBridge = null;
+let warmBridge = null;
 const subscribers = new Set();
 
 function loadSettingsDb() {
@@ -89,6 +90,23 @@ export function registerStudySoundBridge(dispatcher) {
   };
 }
 
+export function registerStudySoundWarmBridge(warmer) {
+  warmBridge = warmer;
+  return () => {
+    if (warmBridge === warmer) warmBridge = null;
+  };
+}
+
+export function warmStudySounds() {
+  if (!enabledCache || typeof warmBridge !== "function") return false;
+  try {
+    warmBridge();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function playStudySound(kind, { force = false, volume } = {}) {
   if (!SOUND_KINDS.includes(kind)) return false;
   if (!force && !enabledCache) return false;
@@ -105,4 +123,5 @@ export function __resetStudySoundsForTest() {
   enabledCache = true;
   volumeCache = DEFAULT_SOUND_VOLUME;
   activeBridge = null;
+  warmBridge = null;
 }

@@ -21,8 +21,9 @@ import { getCard, listCardsByDeck, reviewCard, setCardStarred, snapshotFsrs, und
 import { listDeckCardsNotReviewedToday } from "../../../db/progress";
 import { listWeakCards } from "../../../db/stats";
 import { syncReviewReminder } from "../../../lib/notifications";
+import { focusStudyCard } from "../../../lib/studyKeyboard";
 import { buildFailedRound, shuffle } from "../../../lib/studySession";
-import { loadStudySoundsEnabled, playStudySound } from "../../../lib/studySounds";
+import { loadStudySoundsEnabled, playStudySound, warmStudySounds } from "../../../lib/studySounds";
 import {
   colors,
   font,
@@ -106,6 +107,7 @@ export default function Estudiar() {
 
   useEffect(() => {
     loadStudySoundsEnabled().catch(() => {});
+    warmStudySounds?.();
   }, []);
 
   useEffect(() => {
@@ -143,7 +145,6 @@ export default function Estudiar() {
   }, [deckId, startRound, starsOnly, inMyOrder, esDebiles, syncReload]);
 
   const grade = async (rating) => {
-    playStudySound(rating);
     const card = round[index];
     const prev = snapshotFsrs(card);
     const updated = await reviewCard(card, rating, "quizlet");
@@ -182,6 +183,9 @@ export default function Estudiar() {
     setFlipped(false);
     setGymArmed(false);
     setPhase("card");
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      focusStudyCard(document.querySelector('[data-study-drag]'), null);
+    }
   };
 
   const studyAgain = async () => {
@@ -399,7 +403,12 @@ export default function Estudiar() {
             accessibilityRole="button"
             accessibilityLabel={fullscreen.isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
             accessibilityState={{ selected: fullscreen.isFullscreen }}
-            onPress={fullscreen.toggleFullscreen}
+            onPress={() => {
+              fullscreen.toggleFullscreen();
+              if (Platform.OS === "web" && typeof document !== "undefined") {
+                focusStudyCard(document.querySelector('[data-study-drag]'), null);
+              }
+            }}
             hitSlop={6}
             style={({ pressed, hovered }) => [
               styles.topIconBtn,
@@ -426,6 +435,7 @@ export default function Estudiar() {
           <SwipeCard
             ref={swipeRef}
             cardId={card.id}
+            onSwipeStart={(rating) => playStudySound(rating)}
             onSwipeLeft={() => grade("again")}
             onSwipeRight={() => grade("good")}
             onSwipeUp={() => grade("hard")}

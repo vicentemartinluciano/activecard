@@ -1,5 +1,5 @@
 // Mouse, tacto y teclado comparten el vuelo y el bloqueo hasta guardar la nota.
-export function createStudyMotion({ animate, setPosition, paint, clear, getTarget, getGrade }) {
+export function createStudyMotion({ animate, setPosition, paint, clear, getTarget, getGrade, onSwipeStart }) {
   let animation = null;
   let flight = null;
   let generation = 0;
@@ -31,6 +31,7 @@ export function createStudyMotion({ animate, setPosition, paint, clear, getTarge
     swipe(rating) {
       if (flight || !getGrade(rating)) return Promise.resolve(false);
       stop();
+      onSwipeStart?.(rating);
       const current = generation;
       const target = getTarget(rating);
       paint({ dx: target.x, dy: target.y });

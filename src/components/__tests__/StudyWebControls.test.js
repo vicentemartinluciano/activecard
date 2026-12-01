@@ -153,14 +153,20 @@ test('el doble clic sobre texto de la cara arma el arrastre y otro clic califica
   expect(grade).toHaveBeenCalledWith('good');
 });
 
-test('Espacio sobre la estrella no dispara giro ni calificación', async () => {
+test('Espacio sobre la estrella no dispara giro ni calificación y al hacer clic devuelve el foco al estudio', async () => {
   const button = container.querySelector('[data-study-action="star"]');
+  const frame = container.querySelector('[data-study-drag]');
   await act(async () => button.focus());
   await key(button, ' ');
-  await act(async () => button.click());
-  expect(star).toHaveBeenCalledTimes(1);
   expect(flip).not.toHaveBeenCalled();
   expect(grade).not.toHaveBeenCalled();
+  await act(async () => button.click());
+  expect(star).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(frame);
+  await key(frame, ' ');
+  expect(flip).toHaveBeenCalledTimes(1);
+  await key(document.activeElement, 'ArrowRight');
+  expect(grade).toHaveBeenCalledWith('good');
 });
 
 test('tras calificar con un botón vuelve el foco y permite seguir con Espacio y números', async () => {

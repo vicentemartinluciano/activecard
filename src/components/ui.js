@@ -45,24 +45,36 @@ export function Screen({ children, style, safeTop, variant, background }) {
 // app sale de acá para no duplicar estilos por pantalla.
 // level: "base" (surfaceCard, contenedores principales) | "high" (surfaceHigh,
 // sub-superficies dentro de otra card).
+function PressableCard({ children, onPress, base, onLayout, accessibilityLabel }) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      onFocus={(event) => setFocused(!!event.currentTarget?.matches?.(':focus-visible'))}
+      onBlur={() => setFocused(false)}
+      onPointerDown={() => setFocused(false)}
+      onPress={onPress}
+      onLayout={onLayout}
+      style={({ pressed, hovered }) => [
+        ...base,
+        hovered && styles.cardHovered,
+        Platform.OS === "web" && focused && styles.focusRing,
+        pressed && { opacity: 0.88, transform: [{ scale: 0.995 }] },
+      ]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
 export function Card({ children, onPress, level = "base", style, onLayout, accessibilityLabel }) {
   const base = [styles.card, level === "high" && styles.cardHigh, style];
   if (onPress) {
     return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel}
-        onPress={onPress}
-        onLayout={onLayout}
-        style={({ pressed, hovered, focused }) => [
-          ...base,
-          hovered && styles.cardHovered,
-          Platform.OS === "web" && focused && styles.focusRing,
-          pressed && { opacity: 0.88, transform: [{ scale: 0.995 }] },
-        ]}
-      >
+      <PressableCard onPress={onPress} base={base} onLayout={onLayout} accessibilityLabel={accessibilityLabel}>
         {children}
-      </Pressable>
+      </PressableCard>
     );
   }
   return (
@@ -188,7 +200,7 @@ export function Button({
 }
 
 export const Field = forwardRef(function Field(
-  { value, onChangeText, placeholder, multiline, style, ...rest },
+  { value, onChangeText, placeholder, multiline, bare = false, style, ...rest },
   ref
 ) {
   const [focused, setFocused] = useState(false);
@@ -201,7 +213,7 @@ export const Field = forwardRef(function Field(
       placeholder={placeholder}
       placeholderTextColor={colors.textMuted}
       multiline={multiline}
-      style={[styles.field, multiline && styles.fieldMultiline, focused && styles.fieldFocused, style]}
+      style={[styles.field, multiline && styles.fieldMultiline, !bare && focused && styles.fieldFocused, style]}
       onFocus={(event) => { setFocused(true); onFocus?.(event); }}
       onBlur={(event) => { setFocused(false); onBlur?.(event); }}
       {...inputProps}
@@ -209,7 +221,7 @@ export const Field = forwardRef(function Field(
   );
 });
 
-export function Chip({ label, active, onPress }) {
+export function Chip({ label, active, onPress, style }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -221,6 +233,7 @@ export function Chip({ label, active, onPress }) {
         active && styles.chipActive,
         hovered && !active && styles.chipHovered,
         pressed && { opacity: 0.78 },
+        style,
       ]}
     >
       <Text style={[styles.chipLabel, active && { color: colors.accentText, ...font(600) }]}>{label}</Text>

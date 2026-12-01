@@ -20,6 +20,14 @@ const CSS = `
       box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
       opacity 140ms ease;
   }
+  [role="button"]:focus:not(:focus-visible),
+  button:focus:not(:focus-visible),
+  a:focus:not(:focus-visible),
+  [tabindex]:focus:not(:focus-visible) { outline: none; }
+  [role="button"]:focus-visible,
+  button:focus-visible,
+  a:focus-visible { outline: 2px solid rgba(155, 180, 255, 0.72); outline-offset: 2px; }
+  input:focus, textarea:focus { outline: none; }
   @keyframes ac-pop {
     from { opacity: 0; transform: translateY(-4px) scale(0.98); }
     to { opacity: 1; transform: none; }

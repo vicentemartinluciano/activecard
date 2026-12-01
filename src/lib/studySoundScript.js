@@ -23,6 +23,50 @@ export const SOUND_VOLUME_LEVELS = {
 };
 
 const MAX_GAIN = 0.35;
+const noiseBufferCache = new WeakMap();
+const warmedContexts = new WeakSet();
+
+function getCachedNoiseBuffer(ctx, length, sampleRate) {
+  let byLength = noiseBufferCache.get(ctx);
+  if (!byLength) {
+    byLength = new Map();
+    noiseBufferCache.set(ctx, byLength);
+  }
+  let buffer = byLength.get(length);
+  if (!buffer) {
+    buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer?.getChannelData?.(0);
+    if (data) {
+      for (let i = 0; i < length; i += 1) {
+        data[i] = Math.random() * 2 - 1;
+      }
+    }
+    byLength.set(length, buffer);
+  }
+  return buffer;
+}
+
+export function warmAudioContext(ctx) {
+  if (!ctx) return;
+  if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+    try {
+      Promise.resolve(ctx.resume()).catch(() => {});
+    } catch {}
+  }
+  if (warmedContexts.has(ctx)) return;
+  if (typeof ctx.createBuffer !== "function" || typeof ctx.createBufferSource !== "function" || !ctx.destination) {
+    return;
+  }
+  try {
+    const sampleRate = ctx.sampleRate || 44100;
+    const silent = ctx.createBuffer(1, 1, sampleRate);
+    const src = ctx.createBufferSource();
+    src.buffer = silent;
+    src.connect(ctx.destination);
+    src.start(0);
+    warmedContexts.add(ctx);
+  } catch {}
+}
 
 export function normalizeSoundVolume(volume) {
   if (typeof volume === "string" && Object.prototype.hasOwnProperty.call(SOUND_VOLUME_LEVELS, volume)) {
@@ -160,13 +204,8 @@ function scheduleNoise(ctx, noise, volumeScale) {
   const sampleRate = ctx.sampleRate || 44100;
   const duration = noise.duration || 0.044;
   const length = Math.max(1, Math.floor(sampleRate * duration));
-  const buffer = ctx.createBuffer(1, length, sampleRate);
-  const data = buffer.getChannelData?.(0);
-  if (data) {
-    for (let i = 0; i < length; i += 1) {
-      data[i] = Math.random() * 2 - 1;
-    }
-  }
+  const buffer = getCachedNoiseBuffer(ctx, length, sampleRate);
+  if (!buffer) return;
   const start = ctx.currentTime + (noise.delay || 0);
   const end = start + duration;
   const src = ctx.createBufferSource();
@@ -218,6 +257,8 @@ export const STUDY_SOUND_HTML = `<!doctype html>
   var RECIPES = ${SERIALIZED_RECIPES};
   var VOLUMES = ${SERIALIZED_VOLUMES};
   var ctx = null;
+  var noiseCache = {};
+  var warmed = false;
   function resolveVol(v){
     if (typeof v === "string" && VOLUMES[v] != null) return VOLUMES[v];
     if (typeof v === "number" && isFinite(v)) return Math.min(1.6, Math.max(0.1, v));
@@ -265,14 +306,20 @@ export const STUDY_SOUND_HTML = `<!doctype html>
     osc.start(start);
     osc.stop(end + 0.015);
   }
+  function getNoiseBuffer(c, len, sr){
+    if (noiseCache[len]) return noiseCache[len];
+    var buf = c.createBuffer(1, len, sr);
+    var ch = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    noiseCache[len] = buf;
+    return buf;
+  }
   function noiseBurst(c, n, scale){
     if (!c.createBuffer || !c.createBufferSource) return;
     var sr = c.sampleRate || 44100;
     var dur = n.duration || 0.044;
     var len = Math.max(1, Math.floor(sr * dur));
-    var buf = c.createBuffer(1, len, sr);
-    var ch = buf.getChannelData(0);
-    for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    var buf = getNoiseBuffer(c, len, sr);
     var start = c.currentTime + (n.delay || 0);
     var end = start + dur;
     var src = c.createBufferSource();
@@ -300,7 +347,17 @@ export const STUDY_SOUND_HTML = `<!doctype html>
   }
   window.__acWarmAudio = function(){
     var c = getCtx();
-    if (c && c.state === "suspended" && c.resume) Promise.resolve(c.resume()).catch(function(){});
+    if (!c) return;
+    if (c.state === "suspended" && c.resume) Promise.resolve(c.resume()).catch(function(){});
+    if (warmed || !c.createBuffer || !c.createBufferSource || !c.destination) return;
+    try {
+      var silent = c.createBuffer(1, 1, c.sampleRate || 44100);
+      var src = c.createBufferSource();
+      src.buffer = silent;
+      src.connect(c.destination);
+      src.start(0);
+      warmed = true;
+    } catch (e) {}
   };
   window.__acPlaySound = function(kind, volume){
     var c = getCtx();

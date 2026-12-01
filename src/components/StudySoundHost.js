@@ -6,6 +6,7 @@ import {
   isStudySoundsEnabled,
   loadStudySoundsEnabled,
   registerStudySoundBridge,
+  registerStudySoundWarmBridge,
   subscribeStudySoundsEnabled,
 } from "../lib/studySounds";
 
@@ -38,11 +39,18 @@ export default function StudySoundHost({ forceMount = false } = {}) {
 
   useEffect(() => {
     if (!shouldMount) return undefined;
-    return registerStudySoundBridge((kind, volume) => {
+    const unsubPlay = registerStudySoundBridge((kind, volume) => {
       webRef.current?.injectJavaScript(
         `window.__acPlaySound && window.__acPlaySound(${JSON.stringify(kind)}, ${JSON.stringify(volume)}); true;`
       );
     });
+    const unsubWarm = registerStudySoundWarmBridge(() => {
+      webRef.current?.injectJavaScript("window.__acWarmAudio && window.__acWarmAudio(); true;");
+    });
+    return () => {
+      unsubPlay();
+      unsubWarm();
+    };
   }, [shouldMount]);
 
   if (!shouldMount) return null;

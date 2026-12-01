@@ -70,7 +70,7 @@ export function swipeOpacities(pan, threshold = SWIPE_THRESHOLD) {
   };
 }
 
-export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeRight, onSwipeUp }) {
+export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeStart }) {
   const { width, height } = useWindowDimensions();
   const pan = useRef(new Animated.ValueXY()).current;
   const frameRef = useRef(null);
@@ -79,13 +79,15 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
   const mouse = useRef(null);
   const [armed, setArmed] = useState(false);
   const [error, setError] = useState('');
-  const [borderColor, setBorderColor] = useState('transparent');
 
   const updateFrame = (color) => {
-    // RN Web entrega un elemento DOM, sin setNativeProps. El intento de usar
-    // esa API cortaba move/cancel después de mover la tarjeta: quedaba trabada.
-    if (Platform.OS === 'web') setBorderColor(color);
-    else frameRef.current?.setNativeProps?.({ style: { borderColor: color } });
+    // RN Web entrega un elemento DOM, sin setNativeProps. Actualizar style.borderColor
+    // directo en el DOM evita re-renderizar React en cada pixel del arrastre.
+    if (Platform.OS === 'web') {
+      if (frameRef.current?.style) frameRef.current.style.borderColor = color;
+    } else {
+      frameRef.current?.setNativeProps?.({ style: { borderColor: color } });
+    }
   };
 
   // En Android/Fabric una capa absoluta sobre FlipCard se separaba de la
@@ -117,14 +119,14 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
   // armabas el rayo ⚡ y calificabas deslizando, corría un grade() con
   // gymArmed=false y el Gimnasio nunca se abría. Los refs siempre apuntan a
   // los props/valores del último render.
-  const latest = useRef({ onSwipeLeft, onSwipeRight, onSwipeUp, width, height });
-  latest.current = { onSwipeLeft, onSwipeRight, onSwipeUp, width, height };
+  const latest = useRef({ onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeStart, width, height });
+  latest.current = { onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeStart, width, height };
 
   // Un único dueño de la posición evita que PanResponder y Pointer Events
   // escriban el mismo Animated.Value en web después de soltar el gesto.
   if (!motion.current) motion.current = createStudyMotion({
     animate: (toValue, duration, done) => {
-      const animation = Animated.timing(pan, { toValue, duration, useNativeDriver: false });
+      const animation = Animated.timing(pan, { toValue, duration, useNativeDriver: Platform.OS !== 'web' });
       animation.start(done);
       return animation;
     },
@@ -135,6 +137,7 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
       ? { x: 0, y: -latest.current.height * 1.2 }
       : { x: (rating === 'good' ? 1 : -1) * latest.current.width * 1.2, y: 0 },
     getGrade: (rating) => ({ again: latest.current.onSwipeLeft, hard: latest.current.onSwipeUp, good: latest.current.onSwipeRight })[rating],
+    onSwipeStart: (rating) => latest.current.onSwipeStart?.(rating),
   });
   const swipe = (rating) => {
     setError('');
@@ -214,7 +217,6 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
       {...(Platform.OS === 'web' ? {} : responder.current.panHandlers)}
       style={[
         styles.container,
-        Platform.OS === 'web' && { borderColor },
         { transform: [{ translateX: pan.x }, { translateY: pan.y }, { rotate }] },
       ]}
     >

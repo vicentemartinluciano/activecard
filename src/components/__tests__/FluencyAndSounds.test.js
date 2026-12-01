@@ -18,6 +18,7 @@ import {
   SOUND_KINDS,
   SOUND_VOLUME_LEVELS,
   STUDY_SOUND_HTML,
+  warmAudioContext,
 } from "../../lib/studySoundScript";
 import ProgressBar from "../ProgressBar";
 import Stagger, { useStaggerKey } from "../Stagger";
@@ -131,6 +132,7 @@ describe("Fluidez (Stagger + ProgressBar) y sonidos de estudio", () => {
     const recordedFreqs = [];
     const filterCount = { total: 0 };
     const bufferSources = { total: 0 };
+    const createBufferSpy = jest.fn((_ch, length) => ({ getChannelData: () => new Float32Array(length) }));
     const fullCtx = {
       currentTime: 0,
       sampleRate: 44100,
@@ -162,7 +164,7 @@ describe("Fluidez (Stagger + ProgressBar) y sonidos de estudio", () => {
           connect: jest.fn(),
         };
       },
-      createBuffer: (_ch, length) => ({ getChannelData: () => new Float32Array(length) }),
+      createBuffer: createBufferSpy,
       createBufferSource: () => {
         bufferSources.total += 1;
         return { buffer: null, connect: jest.fn(), start: jest.fn(), stop: jest.fn() };
@@ -192,6 +194,16 @@ describe("Fluidez (Stagger + ProgressBar) y sonidos de estudio", () => {
     expect(STUDY_SOUND_HTML).toContain("__acPlaySound");
     expect(STUDY_SOUND_HTML).toContain("__acWarmAudio");
     expect(STUDY_SOUND_HTML).toContain("c.resume()");
+    expect(STUDY_SOUND_HTML).toContain("noiseCache");
+
+    const buffersAfterFirstPass = createBufferSpy.mock.calls.length;
+    playSynthSound(fullCtx, "flip");
+    expect(createBufferSpy.mock.calls.length).toBe(buffersAfterFirstPass);
+
+    warmAudioContext(fullCtx);
+    const buffersAfterWarm = createBufferSpy.mock.calls.length;
+    warmAudioContext(fullCtx);
+    expect(createBufferSpy.mock.calls.length).toBe(buffersAfterWarm);
 
     const bridge = jest.fn();
     const unregister = registerStudySoundBridge(bridge);

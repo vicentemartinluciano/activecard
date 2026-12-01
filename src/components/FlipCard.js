@@ -11,6 +11,7 @@ import RichText from "./RichText";
 import { StudyInteractionContext } from "./StudyInteractionContext";
 import { colors, radius, spacing, textColors, type } from "../theme";
 import { isStudyControl } from "../lib/studyControls";
+import { focusStudyCard } from "../lib/studyKeyboard";
 
 // RN Web convierte Pressable + role button en BUTTON. La superficie contiene
 // otros botones, por lo que usamos un DIV accesible para evitar HTML anidado
@@ -52,6 +53,13 @@ export default function FlipCard({
     if (interactionRef?.current || interactionRef?.suppressFlipUntil > Date.now()) return;
     if (Platform.OS === "web" && isStudyControl(event?.target)) return;
     onFlip();
+  };
+  const returnStudyFocus = (event) => {
+    if (Platform.OS !== "web") return;
+    const frame =
+      event?.currentTarget?.closest?.('[data-study-drag]') ||
+      (typeof document !== "undefined" ? document.querySelector?.('[data-study-drag]') : null);
+    if (frame) focusStudyCard(frame, null);
   };
   const scaleX = useRef(new Animated.Value(1)).current;
   const [showBack, setShowBack] = useState(flipped);
@@ -111,9 +119,17 @@ export default function FlipCard({
               showsHorizontalScrollIndicator={false}
               {...(Platform.OS === "web" ? { dataSet: { hideScrollbar: "true" } } : {})}
             >
-              <Pressable onPress={handleFlip} {...(Platform.OS === 'web' ? {
-                tabIndex: -1, dataSet: { studyFlipText: 'true' }, style: { outlineStyle: 'none' },
-              } : {})}>
+              <Pressable
+                onPress={handleFlip}
+                style={[
+                  styles.textInner,
+                  Platform.OS === "web" && { outlineStyle: "none" },
+                ]}
+                {...(Platform.OS === "web" ? {
+                  tabIndex: -1,
+                  dataSet: { studyFlipText: "true" },
+                } : {})}
+              >
                 <RichText
                   key={`${cardId}:${showBack}`}
                   text={faceText}
@@ -126,7 +142,18 @@ export default function FlipCard({
                 texto (en Android el orden de render gana; sin esto el ScrollView
                 los tapaba). Absolutos en la esquina superior derecha. */}
             {onToggleStar ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={starred ? "Quitar de destacadas" : "Destacar tarjeta"} accessibilityState={{ selected: !!starred }} dataSet={{ studyAction: 'star' }} onPress={onToggleStar} hitSlop={2} style={styles.star}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={starred ? "Quitar de destacadas" : "Destacar tarjeta"}
+                accessibilityState={{ selected: !!starred }}
+                dataSet={{ studyAction: 'star' }}
+                onPress={(event) => {
+                  onToggleStar(event);
+                  returnStudyFocus(event);
+                }}
+                hitSlop={2}
+                style={styles.star}
+              >
                 {starred ? (
                   <FontAwesome name="star" size={20} color="#FFC53D" />
                 ) : (
@@ -135,7 +162,18 @@ export default function FlipCard({
               </Pressable>
             ) : null}
             {onToggleGym ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Abrir Gimnasio después de calificar" accessibilityState={{ selected: !!gymArmed }} dataSet={{ studyAction: 'gym' }} onPress={onToggleGym} hitSlop={2} style={styles.gym}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Abrir Gimnasio después de calificar"
+                accessibilityState={{ selected: !!gymArmed }}
+                dataSet={{ studyAction: 'gym' }}
+                onPress={(event) => {
+                  onToggleGym(event);
+                  returnStudyFocus(event);
+                }}
+                hitSlop={2}
+                style={styles.gym}
+              >
                 <Feather
                   name="zap"
                   size={20}
@@ -225,7 +263,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     // Deja libre la franja superior derecha donde van la estrella y el rayo,
     // así el texto (largo o pegado arriba) no arranca debajo de ellos.
-    paddingTop: spacing.lg + spacing.xs,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.lg,
+  },
+  textInner: {
+    width: "100%",
+    maxWidth: Platform.OS === "web" ? 700 : undefined,
+    alignSelf: "center",
+    paddingHorizontal: Platform.OS === "web" ? spacing.md : 0,
   },
   text: {
     ...type.body,

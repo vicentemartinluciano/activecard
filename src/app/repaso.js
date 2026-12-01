@@ -21,8 +21,9 @@ import { getCard, reviewCard, setCardStarred, snapshotFsrs, undoReview } from ".
 import { listDecks } from "../db/decks";
 import { getDailyQueue } from "../db/reviewQueue";
 import { syncReviewReminder } from "../lib/notifications";
+import { focusStudyCard } from "../lib/studyKeyboard";
 import { buildFailedRound } from "../lib/studySession";
-import { loadStudySoundsEnabled, playStudySound } from "../lib/studySounds";
+import { loadStudySoundsEnabled, playStudySound, warmStudySounds } from "../lib/studySounds";
 import {
   colors,
   font,
@@ -90,6 +91,7 @@ export default function Repaso() {
 
   useEffect(() => {
     loadStudySoundsEnabled().catch(() => {});
+    warmStudySounds?.();
   }, []);
 
   useEffect(() => {
@@ -113,7 +115,6 @@ export default function Repaso() {
   };
 
   const grade = async (rating) => {
-    playStudySound(rating);
     const card = round[index];
     const prev = snapshotFsrs(card);
     const updated = await reviewCard(card, rating, "daily");
@@ -149,6 +150,9 @@ export default function Repaso() {
     setFlipped(false);
     setPhase("card");
     setGymArmed(false);
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      focusStudyCard(document.querySelector('[data-study-drag]'), null);
+    }
   };
 
   const finishGym = async (result) => {
@@ -360,7 +364,12 @@ export default function Repaso() {
             accessibilityRole="button"
             accessibilityLabel={fullscreen.isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
             accessibilityState={{ selected: fullscreen.isFullscreen }}
-            onPress={fullscreen.toggleFullscreen}
+            onPress={() => {
+              fullscreen.toggleFullscreen();
+              if (Platform.OS === "web" && typeof document !== "undefined") {
+                focusStudyCard(document.querySelector('[data-study-drag]'), null);
+              }
+            }}
             hitSlop={6}
             style={({ pressed, hovered }) => [
               styles.topIconBtn,
@@ -387,6 +396,7 @@ export default function Repaso() {
           <SwipeCard
             ref={swipeRef}
             cardId={card.id}
+            onSwipeStart={(rating) => playStudySound(rating)}
             onSwipeLeft={() => grade("again")}
             onSwipeRight={() => grade("good")}
             onSwipeUp={() => grade("hard")}
