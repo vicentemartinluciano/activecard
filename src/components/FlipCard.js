@@ -4,9 +4,8 @@
 
 import Feather from "@expo/vector-icons/Feather";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
-import { LinearGradient } from "expo-linear-gradient";
 import { useContext, useEffect, useRef, useState } from "react";
-import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
+import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import RichText from "./RichText";
 import { StudyInteractionContext } from "./StudyInteractionContext";
@@ -95,31 +94,7 @@ export default function FlipCard({
   return (
     <Surface onPress={handleFlip} accessibilityRole="button" accessibilityLabel={showBack ? "Volver a la pregunta" : "Mostrar respuesta"} style={[styles.wrapper, height < 700 && { minHeight: 220 }]}>
       <Animated.View style={[styles.card, { transform: [{ scaleX }, { scaleY: scaleX.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>
-        <LinearGradient
-          colors={[
-            "rgba(165,190,255,0.32)",
-            "rgba(86,120,238,0.15)",
-            "rgba(255,255,255,0.05)",
-            "rgba(130,162,255,0.20)",
-          ]}
-          locations={[0, 0.32, 0.72, 1]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.rim}
-        >
-          <LinearGradient
-            colors={["#0D1018", "#090B11", "#07080D"]}
-            start={{ x: 0.15, y: 0 }}
-            end={{ x: 0.85, y: 1 }}
-            style={styles.face}
-          >
-            <LinearGradient
-              pointerEvents="none"
-              colors={["rgba(190,212,255,0)", "rgba(205,222,255,0.30)", "rgba(190,212,255,0)"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.topReflection}
-            />
+        <View style={styles.face}>
             {/* ScrollView: el dorso (o el frente) largo se lee scrolleando en
                 vertical. El swipe horizontal lo sigue tomando el PanResponder del
                 SwipeCard (exige dx>dy). El tap para girar va en un Pressable PROPIO
@@ -176,8 +151,7 @@ export default function FlipCard({
                 <Feather name="edit-2" size={20} color={colors.textMuted} />
               </Pressable>
             ) : null}
-          </LinearGradient>
-        </LinearGradient>
+        </View>
       </Animated.View>
     </Surface>
   );
@@ -191,29 +165,26 @@ const styles = StyleSheet.create({
   card: {
     flex: 1,
   },
-  rim: {
-    flex: 1,
-    padding: 1.25,
-    borderRadius: radius.lg - 2,
-    ...(Platform.OS === "web"
-      ? { boxShadow: "0 24px 64px rgba(0,0,0,0.72), 0 0 26px rgba(70,104,232,0.08)" }
-      : {}),
-  },
   face: {
     flex: 1,
-    borderRadius: radius.lg - 3,
+    borderRadius: radius.lg - 2,
+    backgroundColor: "#090B11",
+    borderWidth: 1,
+    borderColor: "rgba(120,148,220,0.14)",
+    borderTopColor: "rgba(186,208,255,0.26)",
+    borderLeftColor: "rgba(155,180,255,0.16)",
+    borderBottomColor: "rgba(255,255,255,0.05)",
     padding: spacing.lg,
     justifyContent: "center",
     alignItems: "center",
     overflow: "hidden",
-  },
-  topReflection: {
-    position: "absolute",
-    top: 0,
-    left: "12%",
-    right: "12%",
-    height: 1,
-    zIndex: 1,
+    ...(Platform.OS === "web"
+      ? {
+          backgroundImage: "linear-gradient(160deg, #0D1018 0%, #080A0F 58%, #06070B 100%)",
+          boxShadow:
+            "0 20px 56px rgba(0,0,0,0.72), 0 1px 0 rgba(205,222,255,0.14) inset, 0 0 0 1px rgba(130,162,255,0.06) inset",
+        }
+      : {}),
   },
   star: {
     width: 40,

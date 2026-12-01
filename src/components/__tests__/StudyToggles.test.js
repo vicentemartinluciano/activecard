@@ -10,10 +10,6 @@ import { htmlToMarks } from "../../lib/richhtml";
 import RichText from "../RichText";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
-jest.mock("expo-linear-gradient", () => ({
-  LinearGradient: ({ children, style, pointerEvents }) =>
-    require("react").createElement(require("react-native").View, { style, pointerEvents }, children),
-}));
 jest.mock("../RichToggle", () => jest.requireActual("../RichToggle.web"));
 jest.mock("expo-router", () => ({ useFocusEffect: (callback) => require("react").useEffect(callback, [callback]) }));
 jest.mock("@expo/vector-icons/Feather", () => () => null);

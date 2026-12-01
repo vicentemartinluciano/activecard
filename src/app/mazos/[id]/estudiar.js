@@ -336,10 +336,10 @@ export default function Estudiar() {
   }
 
   const card = round[index];
-  const cardMaxWidth = Platform.OS === "web" ? 740 : 520;
+  const cardMaxWidth = Platform.OS === "web" ? 960 : undefined;
   const cardMaxHeight = Platform.OS === "web"
-    ? Math.min(500, Math.max(320, Math.round(windowHeight * 0.68)))
-    : Math.min(520, Math.max(340, Math.round(windowHeight * 0.68)));
+    ? Math.min(640, Math.max(420, Math.round(windowHeight * 0.8)))
+    : Math.round(windowHeight * 0.82);
 
   if (phase === "gym") return (
     <Screen safeTop><Stack.Screen options={{ headerShown: false }} /><ChatAuditor card={card} onDone={next} /></Screen>
@@ -422,7 +422,7 @@ export default function Estudiar() {
       ) : null}
 
       <View style={styles.cardStage}>
-        <View style={[styles.cardFrame, { maxWidth: cardMaxWidth, maxHeight: cardMaxHeight }]}>
+        <View style={[styles.cardFrame, ...(cardMaxWidth ? [{ maxWidth: cardMaxWidth }] : []), { maxHeight: cardMaxHeight }]}>
           <SwipeCard
             ref={swipeRef}
             cardId={card.id}

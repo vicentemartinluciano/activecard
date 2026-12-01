@@ -130,7 +130,21 @@ describe("Gimnasio limpio, StarField estático y atajos del composer", () => {
       expect(timeoutSpy).not.toHaveBeenCalled();
       expect(intervalSpy).not.toHaveBeenCalled();
       expect(tree.root.findAllByType("View").length).toBeGreaterThanOrEqual(16);
-      expect(studyTree.root.findAllByType("View").length).toBeGreaterThanOrEqual(48);
+      const studyViews = studyTree.root.findAllByType("View");
+      expect(studyViews.length).toBeGreaterThanOrEqual(36);
+      const topPercentStars = studyViews.filter((node) => {
+        const flatStyle = Array.isArray(node.props.style)
+          ? Object.assign({}, ...node.props.style.filter(Boolean))
+          : node.props.style;
+        return typeof flatStyle?.top === "string" && flatStyle.top.endsWith("%");
+      });
+      expect(topPercentStars.length).toBeGreaterThanOrEqual(36);
+      for (const star of topPercentStars) {
+        const flatStyle = Array.isArray(star.props.style)
+          ? Object.assign({}, ...star.props.style.filter(Boolean))
+          : star.props.style;
+        expect(parseFloat(flatStyle.top)).toBeGreaterThanOrEqual(12);
+      }
     } finally {
       act(() => {
         tree?.unmount();
