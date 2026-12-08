@@ -126,6 +126,21 @@ function openSafeUrl(url) {
   if (safe) Linking.openURL(safe).catch?.(() => {});
 }
 
+const MONO_FONT = Platform.select({
+  ios: "Menlo",
+  android: "monospace",
+  web: 'ui-monospace, "SFMono-Regular", Consolas, monospace',
+  default: "monospace",
+});
+
+const CALLOUT_STYLES = {
+  azul: { border: "#4668E8", bg: "rgba(70,104,232,0.10)", accent: "#9BB4FF", defaultIcon: "💡" },
+  verde: { border: "#46A758", bg: "rgba(70,167,88,0.10)", accent: "#7DD68C", defaultIcon: "✅" },
+  rojo: { border: "#E5484D", bg: "rgba(229,72,77,0.10)", accent: "#FF8B8E", defaultIcon: "⚠️" },
+  amarillo: { border: "#FFC53D", bg: "rgba(255,197,61,0.10)", accent: "#FFD875", defaultIcon: "📌" },
+  violeta: { border: "#9E6EDE", bg: "rgba(158,110,222,0.10)", accent: "#C5A3F5", defaultIcon: "✦" },
+};
+
 function spanStyle(span) {
   return [
     span.bold && styles.bold,
@@ -133,8 +148,52 @@ function spanStyle(span) {
     span.underline && span.strike ? styles.underlineStrike : span.underline && styles.underline,
     span.strike && !span.underline && styles.strike,
     span.highlight && styles.highlight,
+    span.code && styles.inlineCode,
     span.color && textColors[span.color] ? { color: textColors[span.color] } : null,
   ];
+}
+
+function CodeBlock({ language, code }) {
+  const interactionRef = useContext(StudyInteractionContext);
+  const guard = (active) => {
+    if (!interactionRef) return;
+    interactionRef.current = active;
+    interactionRef.suppressFlipUntil = Date.now() + 450;
+  };
+  return (
+    <View style={styles.codeBlockWrap}>
+      {language ? (
+        <View style={styles.codeBlockHeader}>
+          <Text style={styles.codeBlockLang}>{language.toUpperCase()}</Text>
+        </View>
+      ) : null}
+      <ScrollView
+        horizontal
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator={false}
+        onTouchStart={() => guard(true)}
+        onTouchEnd={() => guard(false)}
+        onTouchCancel={() => guard(false)}
+      >
+        <Text selectable style={styles.codeBlockText}>
+          {code}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+function CalloutBlock({ tone = "azul", icon = "", content, style }) {
+  const palette = CALLOUT_STYLES[tone] || CALLOUT_STYLES.azul;
+  const badge = String(icon || "").trim() || palette.defaultIcon;
+  return (
+    <View style={[styles.calloutWrap, { borderColor: `${palette.border}44`, borderLeftColor: palette.border, backgroundColor: palette.bg }]}>
+      <Text style={[styles.calloutIcon, { color: palette.accent }]}>{badge}</Text>
+      <View style={styles.calloutBody}>
+        <RichText text={content} style={style} defaultAlign="left" />
+      </View>
+    </View>
+  );
 }
 
 function renderInlineSpan(span, key, textOverride = null, interactionRef = null) {
@@ -347,6 +406,12 @@ export default function RichText({ text, style, containerStyle, defaultAlign = "
         if (block.kind === "mathBlock") {
           return <MathFormula key={i} latex={block.latex} display style={style} />;
         }
+        if (block.kind === "codeBlock") {
+          return <CodeBlock key={i} language={block.language} code={block.code} />;
+        }
+        if (block.kind === "callout") {
+          return <CalloutBlock key={i} tone={block.tone} icon={block.icon} content={block.content} style={style} />;
+        }
         if (block.kind === "linkBlock") {
           return <LinkBlock key={i} link={block.link} />;
         }
@@ -471,6 +536,63 @@ const styles = StyleSheet.create({
   underlineStrike: { textDecorationLine: "underline line-through" },
   highlight: {
     backgroundColor: colors.highlight,
+  },
+  inlineCode: {
+    fontFamily: MONO_FONT,
+    fontSize: 13.5,
+    backgroundColor: "#181C28",
+    color: "#C8D6FF",
+    borderRadius: 4,
+    paddingHorizontal: 4,
+  },
+  codeBlockWrap: {
+    marginVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "#0E111A",
+    overflow: "hidden",
+  },
+  codeBlockHeader: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    backgroundColor: "rgba(255,255,255,0.04)",
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(255,255,255,0.08)",
+  },
+  codeBlockLang: {
+    color: colors.textMuted,
+    fontSize: 11,
+    letterSpacing: 0.7,
+    ...font(600),
+  },
+  codeBlockText: {
+    fontFamily: MONO_FONT,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: "#E4E9F7",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  calloutWrap: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderLeftWidth: 3.5,
+  },
+  calloutIcon: {
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 1,
+  },
+  calloutBody: {
+    flex: 1,
+    minWidth: 0,
   },
   liRow: {
     flexDirection: "row",

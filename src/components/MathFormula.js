@@ -24,9 +24,9 @@ const MATH_ITALIC_FONT = Platform.select({
 
 function nodeContainsBigElement(node) {
   if (!node) return false;
-  if (["frac", "binom", "matrix"].includes(node.type)) return true;
+  if (["frac", "binom", "matrix", "boxed", "brace"].includes(node.type)) return true;
   if (node.type === "group") return node.items.some(nodeContainsBigElement);
-  if (node.type === "delim" || node.type === "styled" || node.type === "sqrt") {
+  if (["delim", "styled", "sqrt", "cancel", "angl"].includes(node.type)) {
     return nodeContainsBigElement(node.body);
   }
   if (node.type === "script") {
@@ -185,7 +185,22 @@ function AccentMark({ accent, size, color }) {
   return null;
 }
 
-function MathNode({ node, size, color, display, boldOverride }) {
+function HorizontalBrace({ pos, color }) {
+  if (!Svg || !Path) {
+    return <View style={[styles.braceFallbackBar, { borderColor: color }, pos === "over" ? styles.braceFallbackOver : styles.braceFallbackUnder]} />;
+  }
+  const d =
+    pos === "over"
+      ? "M2 7 C4 3 8 3 16 3 H44 C48 3 50 1 50 0 C50 1 52 3 56 3 H84 C92 3 96 3 98 7"
+      : "M2 0 C4 4 8 4 16 4 H44 C48 4 50 6 50 7 C50 6 52 4 56 4 H84 C92 4 96 4 98 0";
+  return (
+    <Svg width="100%" height={7} viewBox="0 0 100 8" preserveAspectRatio="none" style={styles.braceSvg}>
+      <Path d={d} fill="none" stroke={color} strokeWidth={1.3} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function MathNode({ node, size, color, display, boldOverride, italicOverride }) {
   if (!node) return null;
 
   switch (node.type) {
@@ -201,6 +216,7 @@ function MathNode({ node, size, color, display, boldOverride }) {
               color={color}
               display={display}
               boldOverride={boldOverride}
+              italicOverride={italicOverride}
             />
           ))}
         </View>
@@ -222,6 +238,7 @@ function MathNode({ node, size, color, display, boldOverride }) {
               color,
             },
             boldOverride ? font(700) : font(400),
+            italicOverride ? { fontStyle: "italic" } : null,
           ]}
         >
           {node.value}
@@ -237,12 +254,13 @@ function MathNode({ node, size, color, display, boldOverride }) {
           color={color}
           display={display}
           boldOverride={node.style === "bold" ? true : boldOverride}
+          italicOverride={node.style === "italic" ? true : italicOverride}
         />
       );
     }
 
     case "symbol": {
-      const italic = node.italic && !boldOverride;
+      const italic = (node.italic || italicOverride) && !boldOverride;
       return (
         <Text
           style={[
@@ -258,6 +276,77 @@ function MathNode({ node, size, color, display, boldOverride }) {
         >
           {node.value}
         </Text>
+      );
+    }
+
+    case "boxed": {
+      return (
+        <View style={[styles.boxedWrap, { borderColor: color }]}>
+          <MathNode
+            node={node.body}
+            size={size}
+            color={color}
+            display={display}
+            boldOverride={boldOverride}
+            italicOverride={italicOverride}
+          />
+        </View>
+      );
+    }
+
+    case "cancel": {
+      return (
+        <View style={styles.cancelWrap}>
+          <MathNode
+            node={node.body}
+            size={size}
+            color={color}
+            display={display}
+            boldOverride={boldOverride}
+            italicOverride={italicOverride}
+          />
+          <View pointerEvents="none" style={styles.cancelOverlay}>
+            {Svg && Path ? (
+              <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <Path d="M6 92 L94 8" fill="none" stroke={color} strokeWidth={5} strokeLinecap="round" />
+              </Svg>
+            ) : (
+              <View style={[styles.cancelLineFallback, { backgroundColor: color }]} />
+            )}
+          </View>
+        </View>
+      );
+    }
+
+    case "angl": {
+      return (
+        <View style={[styles.anglWrap, { borderColor: color }]}>
+          <MathNode
+            node={node.body}
+            size={size}
+            color={color}
+            display={display}
+            boldOverride={boldOverride}
+            italicOverride={italicOverride}
+          />
+        </View>
+      );
+    }
+
+    case "brace": {
+      return (
+        <View style={styles.braceCol}>
+          {node.pos === "over" ? <HorizontalBrace pos="over" color={color} /> : null}
+          <MathNode
+            node={node.body}
+            size={size}
+            color={color}
+            display={display}
+            boldOverride={boldOverride}
+            italicOverride={italicOverride}
+          />
+          {node.pos === "under" ? <HorizontalBrace pos="under" color={color} /> : null}
+        </View>
       );
     }
 
@@ -309,6 +398,45 @@ function MathNode({ node, size, color, display, boldOverride }) {
 
     case "script": {
       const scriptSize = Math.max(9.5, Math.round(size * 0.72));
+      if (node.base?.type === "brace") {
+        const isOver = node.base.pos === "over";
+        const labelNode = isOver ? node.sup : node.sub;
+        const extraSup = isOver ? null : node.sup;
+        const extraSub = isOver ? node.sub : null;
+        const braced = (
+          <View style={styles.braceCol}>
+            {isOver && labelNode ? (
+              <View style={styles.braceLabel}>
+                <MathNode node={labelNode} size={scriptSize} color={color} display={false} boldOverride={boldOverride} italicOverride={italicOverride} />
+              </View>
+            ) : null}
+            <MathNode node={node.base} size={size} color={color} display={display} boldOverride={boldOverride} italicOverride={italicOverride} />
+            {!isOver && labelNode ? (
+              <View style={styles.braceLabel}>
+                <MathNode node={labelNode} size={scriptSize} color={color} display={false} boldOverride={boldOverride} italicOverride={italicOverride} />
+              </View>
+            ) : null}
+          </View>
+        );
+        if (!extraSup && !extraSub) return braced;
+        return (
+          <View style={styles.scriptWrap}>
+            {braced}
+            <View style={styles.scriptStack}>
+              {extraSup ? (
+                <View style={{ marginBottom: extraSub ? 1 : Math.round(size * 0.34) }}>
+                  <MathNode node={extraSup} size={scriptSize} color={color} display={false} boldOverride={boldOverride} italicOverride={italicOverride} />
+                </View>
+              ) : null}
+              {extraSub ? (
+                <View style={{ marginTop: extraSup ? 1 : Math.round(size * 0.34) }}>
+                  <MathNode node={extraSub} size={scriptSize} color={color} display={false} boldOverride={boldOverride} italicOverride={italicOverride} />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        );
+      }
       const isBigWordOrOp = node.base?.type === "bigop";
       if (isBigWordOrOp && display) {
         return (
@@ -415,6 +543,7 @@ function MathNode({ node, size, color, display, boldOverride }) {
         vmatrix: ["|", "|"],
         Bmatrix: ["{", "}"],
       }[node.env] || ["", ""];
+      const isAlignEnv = ["aligned", "align", "align*"].includes(node.env);
       const cellSize = Math.max(11, Math.round(size * (node.env === "cases" ? 0.92 : 0.88)));
       return (
         <View style={styles.row}>
@@ -422,11 +551,28 @@ function MathNode({ node, size, color, display, boldOverride }) {
           <View style={styles.matrixGrid}>
             {node.rows.map((row, rIdx) => (
               <View key={rIdx} style={styles.matrixRow}>
-                {row.map((cell, cIdx) => (
-                  <View key={cIdx} style={styles.matrixCell}>
-                    <MathNode node={cell} size={cellSize} color={color} display={false} boldOverride={boldOverride} />
-                  </View>
-                ))}
+                {row.map((cell, cIdx) => {
+                  const alignItems =
+                    node.env === "cases"
+                      ? "flex-start"
+                      : isAlignEnv
+                        ? cIdx % 2 === 0
+                          ? "flex-end"
+                          : "flex-start"
+                        : "center";
+                  return (
+                    <View key={cIdx} style={[styles.matrixCell, { alignItems }]}>
+                      <MathNode
+                        node={cell}
+                        size={cellSize}
+                        color={color}
+                        display={false}
+                        boldOverride={boldOverride}
+                        italicOverride={italicOverride}
+                      />
+                    </View>
+                  );
+                })}
               </View>
             ))}
           </View>
@@ -590,5 +736,61 @@ const styles = StyleSheet.create({
   },
   matrixCell: {
     alignItems: "center",
+  },
+  boxedWrap: {
+    borderWidth: 1.2,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    marginHorizontal: 2,
+  },
+  cancelWrap: {
+    position: "relative",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 2,
+  },
+  cancelOverlay: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  cancelLineFallback: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: "50%",
+    height: 1.4,
+    transform: [{ rotate: "-18deg" }],
+  },
+  anglWrap: {
+    borderTopWidth: 1.1,
+    borderRightWidth: 1.1,
+    paddingTop: 1,
+    paddingRight: 2.5,
+    paddingLeft: 1,
+    marginHorizontal: 1,
+  },
+  braceCol: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginHorizontal: 2,
+  },
+  braceLabel: {
+    marginVertical: 1,
+  },
+  braceSvg: {
+    marginVertical: 1,
+  },
+  braceFallbackBar: {
+    alignSelf: "stretch",
+    height: 4,
+    marginVertical: 1,
+    borderLeftWidth: 1.2,
+    borderRightWidth: 1.2,
+  },
+  braceFallbackOver: {
+    borderTopWidth: 1.2,
+  },
+  braceFallbackUnder: {
+    borderBottomWidth: 1.2,
   },
 });

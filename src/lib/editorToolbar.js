@@ -5,10 +5,12 @@ import { NodeSelection } from "@tiptap/pm/state";
 import { currentFormat } from "./editorSetup";
 import { toggleSummaryDepth } from "./tiptapToggle";
 export function currentFormatLabel(editor) {
-  const labels = { paragraph: "Texto", heading1: "Título 1", heading2: "Título 2", heading3: "Título 3", quote: "Cita", bulletList: "Viñetas", orderedList: "Numerada", mixed: "Varios formatos" };
+  const labels = { paragraph: "Texto", heading1: "Título 1", heading2: "Título 2", heading3: "Título 3", quote: "Cita", bulletList: "Viñetas", orderedList: "Numerada", codeBlock: "Código", callout: "Destacado", mixed: "Varios formatos" };
   if (currentFormat(editor) === "mixed") return labels.mixed;
   if (toggleSummaryDepth(editor.state.selection.$from) != null) return `${labels[currentFormat(editor)]} · Desplegable`;
   if (editor.isActive("heading")) return `Título ${editor.getAttributes("heading").level}`;
+  if (editor.isActive("codeBlock")) return "Código";
+  if (editor.isActive("callout")) return "Destacado";
   if (editor.isActive("blockquote")) return "Cita";
   if (editor.isActive("bulletList")) return "Viñetas";
   if (editor.isActive("orderedList")) return "Numerada";
@@ -18,7 +20,7 @@ export function hasToolbarSelection(editor) {
   const { selection } = editor.state;
   const blockSelected =
     selection instanceof NodeSelection &&
-    ["paragraph", "heading", "bulletList", "orderedList", "blockquote"].includes(selection.node.type.name);
+    ["paragraph", "heading", "bulletList", "orderedList", "blockquote", "codeBlock", "callout"].includes(selection.node.type.name);
   return !selection.empty && (blockSelected || selection.$from.parent.isTextblock || editor.isActive("image"));
 }
 

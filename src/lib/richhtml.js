@@ -1,5 +1,5 @@
 import { validColumnWidths } from "./richTable";
-import { encodeFormatted, encodeList } from "./richContent";
+import { encodeCallout, encodeCodeBlock, encodeFormatted, encodeList } from "./richContent";
 import { encodeLinkBlock, sanitizeLinkUrl } from "./richLink";
 import { matchMathAt } from "./mathLatex";
 // Conversión entre las marcas de richtext.js y HTML (TipTap) — el puente del
@@ -45,6 +45,7 @@ function escapeHtml(s) {
 // tiene la ambigüedad del lado de las marcas).
 function spanToHtml(span) {
   let html = escapeHtml(span.text).replace(/\n/g, "<br>");
+  if (span.code) html = `<code>${html}</code>`;
   if (span.italic) html = `<em>${html}</em>`;
   if (span.bold) html = `<strong>${html}</strong>`;
   if (span.underline) html = `<u>${html}</u>`;
@@ -88,6 +89,8 @@ const OL_RE = /^(\d{1,4})\. /;
 export function describeBlock(block) {
   if (block.type === "formatted") return { ...block, kind: block.kind };
   if (block.type === "list") return { kind: "list", ordered: block.ordered, start: block.start, items: block.items, spans: [] };
+  if (block.type === "codeBlock") return { kind: "codeBlock", language: block.language || "", code: block.code, spans: [] };
+  if (block.type === "callout") return { kind: "callout", tone: block.tone || "azul", icon: block.icon || "", content: block.content, spans: [] };
   if (block.type === "toggle") return { kind: "toggle", summary: block.summary, content: block.content, spans: [] };
   if (block.type === "table") return { kind: "table", rows: block.rows, spans: [] };
   if (block.type === "linkBlock") return { kind: "linkBlock", link: block.link, spans: [], align: null };
@@ -216,6 +219,21 @@ export function marksToHtml(marcas) {
     if (block.kind === "list") {
       const tag = block.ordered ? "ol" : "ul";
       out.push(`<${tag}${block.ordered && block.start !== 1 ? ` start="${block.start}"` : ""}>${block.items.map(item => `<li>${marksToHtml(item) || "<p></p>"}</li>`).join("")}</${tag}>`);
+      i++;
+      continue;
+    }
+
+    if (block.kind === "codeBlock") {
+      const langAttr = block.language ? ` class="language-${escapeHtml(block.language)}"` : "";
+      out.push(`<pre><code${langAttr}>${escapeHtml(block.code)}</code></pre>`);
+      i++;
+      continue;
+    }
+
+    if (block.kind === "callout") {
+      out.push(
+        `<aside data-type="callout" data-tone="${escapeHtml(block.tone || "azul")}" data-icon="${escapeHtml(block.icon || "")}">${marksToHtml(block.content) || "<p></p>"}</aside>`
+      );
       i++;
       continue;
     }
@@ -356,6 +374,7 @@ const MARK_TAGS = {
   s: "strike",
   del: "strike",
   strike: "strike",
+  code: "code",
 };
 const BLOCK_TAGS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr"]);
 
@@ -384,40 +403,102 @@ function alignFromAttrs(attrs) {
 }
 
 export function htmlToMarks(html) {
+  const codeBlocks = [];
+  const callouts = [];
   const tables = [];
   const toggles = [];
   const cleaned = (html == null ? "" : String(html))
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<script[\s\S]*?<\/script\s*>/gi, "")
     .replace(/<style[\s\S]*?<\/style\s*>/gi, "");
-  // Extraer pares balanceados antes de tablas: un desplegable puede contener
-  // tablas y otros desplegables. No usar una regex no codiciosa para anidación.
+
+  const restoreInnerPlaceholders = (fragment) =>
+    fragment
+      .replace(/<accode data-index="(\d+)"><\/accode>/g, (_, index) =>
+        marksToHtml(encodeCodeBlock(codeBlocks[Number(index)]))
+      )
+      .replace(/<actoggle data-index="(\d+)"><\/actoggle>/g, (_, index) => {
+        const toggle = toggles[Number(index)];
+        return marksToHtml(encodeToggle(toggle.summary, toggle.content));
+      })
+      .replace(/<accallout data-index="(\d+)"><\/accallout>/g, (_, index) =>
+        marksToHtml(encodeCallout(callouts[Number(index)]))
+      )
+      .replace(/<actable data-index="(\d+)"><\/actable>/g, (_, index) =>
+        marksToHtml(encodeTable(tables[Number(index)]))
+      );
+
+  // 1. Extraer bloques <pre><code> antes de que el parser inline vea <code>.
+  const withoutPre = cleaned.replace(/<pre\b([^>]*)>([\s\S]*?)<\/pre\s*>/gi, (_, preAttrs, inner) => {
+    const codeTag = /<code\b([^>]*)>([\s\S]*?)<\/code\s*>/i.exec(inner);
+    const codeAttrs = codeTag ? codeTag[1] : preAttrs;
+    const rawCode = (codeTag ? codeTag[2] : inner)
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, "");
+    const classAttr = attrFromAttrs(codeAttrs, "class") || attrFromAttrs(preAttrs, "class");
+    const langMatch = /\blanguage-([a-zA-Z0-9_+#.-]{1,32})\b/i.exec(classAttr);
+    const dataLang = attrFromAttrs(codeAttrs, "data-language") || attrFromAttrs(preAttrs, "data-language");
+    const rawLang = (langMatch?.[1] || dataLang || "").trim().toLowerCase();
+    const language = /^[a-zA-Z0-9_+#.-]{1,32}$/.test(rawLang) ? rawLang : "";
+    codeBlocks.push({ language, code: decodeEntities(rawCode) });
+    return `<accode data-index="${codeBlocks.length - 1}"></accode>`;
+  });
+
+  // 2. Extraer pares balanceados de <details> (un desplegable puede contener tablas,
+  // bloques de código, callouts y otros desplegables).
   let depth = 0, start = 0, bodyStart = 0, cursor = 0, extracted = "";
-  for (const match of cleaned.matchAll(/<(\/?)details\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi)) {
+  for (const match of withoutPre.matchAll(/<(\/?)details\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi)) {
     if (!match[1]) {
       if (depth++ === 0) { start = match.index; bodyStart = start + match[0].length; }
     } else if (depth > 0 && --depth === 0) {
-      const body = cleaned.slice(bodyStart, match.index);
+      const body = withoutPre.slice(bodyStart, match.index);
       const summary = /<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i.exec(body);
       const content = (summary ? body.replace(summary[0], "") : body).trim()
         .replace(/^<div\b[^>]*data-type=["']toggle-content["'][^>]*>([\s\S]*)<\/div\s*>$/i, "$1");
-      toggles.push({ summary: htmlToMarks(summary?.[1] || ""), content: htmlToMarks(content) });
-      extracted += cleaned.slice(cursor, start) + `<actoggle data-index="${toggles.length - 1}"></actoggle>`;
+      toggles.push({
+        summary: htmlToMarks(restoreInnerPlaceholders(summary?.[1] || "")),
+        content: htmlToMarks(restoreInnerPlaceholders(content)),
+      });
+      extracted += withoutPre.slice(cursor, start) + `<actoggle data-index="${toggles.length - 1}"></actoggle>`;
       cursor = match.index + match[0].length;
     }
   }
-  let src = (extracted + cleaned.slice(cursor))
+  let src = extracted + withoutPre.slice(cursor);
+
+  // 3. Extraer callouts (<aside data-type="callout">...</aside>) balanceados.
+  let cDepth = 0, cStart = 0, cBodyStart = 0, cCursor = 0, cExtracted = "", cAttrs = "", cActive = false;
+  for (const match of src.matchAll(/<(\/?)aside\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)) {
+    if (!match[1]) {
+      if (cDepth === 0) {
+        const attrs = match[2] || "";
+        if (attrFromAttrs(attrs, "data-type") === "callout") {
+          cActive = true;
+          cStart = match.index;
+          cBodyStart = cStart + match[0].length;
+          cAttrs = attrs;
+          cDepth = 1;
+        }
+      } else if (cActive) {
+        cDepth += 1;
+      }
+    } else if (cActive && cDepth > 0 && --cDepth === 0) {
+      const body = src.slice(cBodyStart, match.index);
+      const tone = attrFromAttrs(cAttrs, "data-tone") || "azul";
+      const icon = attrFromAttrs(cAttrs, "data-icon") || "";
+      callouts.push({ tone, icon, content: htmlToMarks(restoreInnerPlaceholders(body)) });
+      cExtracted += src.slice(cCursor, cStart) + `<accallout data-index="${callouts.length - 1}"></accallout>`;
+      cCursor = match.index + match[0].length;
+      cActive = false;
+    }
+  }
+  src = (cExtracted + src.slice(cCursor))
     .replace(/<div\s+class=["']tableWrapper["']\s*>/gi, "")
     .replace(/<table\b[^>]*>([\s\S]*?)<\/table\s*>/gi, (_, body) => {
       const rows = [...body.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)].map((row) =>
         [...row[1].matchAll(/<(td|th)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi)].map((cell) => {
           const span = (name) => Math.max(1, Math.min(100, Number(new RegExp(`${name}\\s*=\\s*["']?(\\d+)`, "i").exec(cell[2])?.[1]) || 1));
           const colwidth = (/\bcolwidth\s*=\s*["']([^"']*)["']/i.exec(cell[2])?.[1] || "").split(",").map(Number);
-          const content = cell[3].replace(/<actoggle data-index="(\d+)"><\/actoggle>/g, (_, index) => {
-            const toggle = toggles[Number(index)];
-            return marksToHtml(encodeToggle(toggle.summary, toggle.content));
-          });
-          return { text: htmlToMarks(content), header: cell[1].toLowerCase() === "th", colspan: span("colspan"), rowspan: span("rowspan"),
+          return { text: htmlToMarks(restoreInnerPlaceholders(cell[3])), header: cell[1].toLowerCase() === "th", colspan: span("colspan"), rowspan: span("rowspan"),
             ...(validColumnWidths(colwidth, span("colspan")) ? { colwidth } : {}) };
         })
       );
@@ -427,7 +508,7 @@ export function htmlToMarks(html) {
     });
 
   // Extraer listas complejas balanceadas. Cada ítem vuelve a pasar por este
-  // conversor, por lo que conserva sublistas, párrafos, tablas y desplegables.
+  // conversor, por lo que conserva sublistas, párrafos, tablas, código, callouts y desplegables.
   const lists = [];
   let listDepth = 0, listStart = 0, listBody = 0, listCursor = 0, listOutput = "", listAttrs = "", listTag = "";
   for (const match of src.matchAll(/<(\/?)((?:ul|ol))\b([^>]*)>/gi)) {
@@ -436,7 +517,7 @@ export function htmlToMarks(html) {
     } else if (listDepth > 0 && --listDepth === 0) {
       const body = src.slice(listBody, match.index);
       const complex =
-        /<(?:ul|ol|blockquote|h[1-3]|actoggle|actable|img|hr)\b/i.test(body) ||
+        /<(?:ul|ol|blockquote|h[1-3]|actoggle|accallout|accode|actable|img|hr)\b/i.test(body) ||
         /<div\b[^>]*\bdata-link-url\s*=/i.test(body) ||
         /<\/p>\s*<p\b/i.test(body);
       if (!complex) continue;
@@ -445,9 +526,7 @@ export function htmlToMarks(html) {
       for (const item of body.matchAll(/<(\/?)li\b[^>]*>/gi)) {
         if (!item[1]) { if (itemDepth++ === 0) itemStart = item.index + item[0].length; }
         else if (itemDepth > 0 && --itemDepth === 0) {
-          const content = body.slice(itemStart, item.index)
-            .replace(/<actoggle data-index="(\d+)"><\/actoggle>/g, (_, index) => marksToHtml(encodeToggle(toggles[index].summary, toggles[index].content)))
-            .replace(/<actable data-index="(\d+)"><\/actable>/g, (_, index) => marksToHtml(encodeTable(tables[index])));
+          const content = restoreInnerPlaceholders(body.slice(itemStart, item.index));
           items.push(htmlToMarks(content));
         }
       }
@@ -499,6 +578,16 @@ export function htmlToMarks(html) {
       if (tag === "aclist") {
         closeBlock();
         blocks.push({ prefix: "list", list: lists[Number(/data-index="(\d+)"/.exec(attrs)?.[1])], spans: [] });
+        continue;
+      }
+      if (tag === "accode") {
+        closeBlock();
+        blocks.push({ prefix: "codeBlock", codeBlock: codeBlocks[Number(/data-index="(\d+)"/.exec(attrs)?.[1])], spans: [] });
+        continue;
+      }
+      if (tag === "accallout") {
+        closeBlock();
+        blocks.push({ prefix: "callout", callout: callouts[Number(/data-index="(\d+)"/.exec(attrs)?.[1])], spans: [] });
         continue;
       }
       if (tag === "actoggle") {
@@ -667,7 +756,7 @@ export function htmlToMarks(html) {
 
 function flagsKey(s) {
   const linkKey = s.link?.href ? `${s.link.display === "mention" ? "mention" : "inline"}:${s.link.href}` : "";
-  return `${!!s.bold}|${!!s.italic}|${!!s.underline}|${!!s.highlight}|${!!s.strike}|${s.color || ""}|${linkKey}`;
+  return `${!!s.bold}|${!!s.italic}|${!!s.underline}|${!!s.highlight}|${!!s.strike}|${!!s.code}|${s.color || ""}|${linkKey}`;
 }
 
 function mergeSpans(spans) {
@@ -681,8 +770,8 @@ function mergeSpans(spans) {
   return out;
 }
 
-// Orden canónico (afuera → adentro): link → [[color: == __ ** *
-const RANK = { "==": 1, "__": 2, "~~": 3, "**": 4, "*": 5 };
+// Orden canónico (afuera → adentro): link → [[color: == __ ~~ ** * `
+const RANK = { "==": 1, "__": 2, "~~": 3, "**": 4, "*": 5, "`": 6 };
 const rankOf = (mark) => (mark.startsWith("link:") ? -1 : mark.startsWith("color:") ? 0 : RANK[mark]);
 
 // Marcadores presentes en un span, en orden canónico.
@@ -697,6 +786,7 @@ function marksOf(span) {
   const underline = !!span.underline;
   const highlight = !!span.highlight;
   const strike = !!span.strike;
+  const code = !!span.code;
   const hasSeparator = !!colorKey || highlight || underline || strike;
   const italic = bold && span.italic && !hasSeparator ? false : !!span.italic;
 
@@ -708,6 +798,7 @@ function marksOf(span) {
   if (strike) out.push("~~");
   if (bold) out.push("**");
   if (italic) out.push("*");
+  if (code) out.push("`");
   return out;
 }
 
@@ -723,16 +814,17 @@ function wrapMark(mark, inner) {
 }
 
 // Qué marcadores puede emitir AHORA un span, dado lo ya aplicado por fuera:
-//  - "*" solo cuando es lo único que queda (siempre el más interno);
+//  - "*" y "`" solo cuando quedan al final (el más interno);
 //  - si ** y * conviven, se RESERVA un separador para que quede entre ambos
 //    (**__*a*__**) y así ** y * nunca terminan adyacentes.
 function choosableMarks(marks, applied) {
   const remaining = marks.filter((m) => !applied.includes(m));
   if (remaining.length === 0) return [];
-  const seps = remaining.filter((m) => m !== "**" && m !== "*" && !m.startsWith("link:"));
+  const seps = remaining.filter((m) => m !== "**" && m !== "*" && m !== "`" && !m.startsWith("link:"));
   const reserved =
     remaining.includes("**") && remaining.includes("*") && seps.length === 1 ? seps[0] : null;
   let out = remaining.filter((m) => m !== reserved);
+  if (out.length > 1) out = out.filter((m) => m !== "`");
   if (out.length > 1) out = out.filter((m) => m !== "*");
   return out;
 }
@@ -776,6 +868,8 @@ function serializeSpans(items, applied) {
 function blocksToMarks(blocks) {
   const lines = blocks.map((b, index) => {
     if (b.prefix === "list") return encodeList(b.list);
+    if (b.prefix === "codeBlock") return encodeCodeBlock(b.codeBlock);
+    if (b.prefix === "callout") return encodeCallout(b.callout);
     if (b.prefix === "toggle") return encodeToggle(b.summary, b.content);
     if (b.prefix === "table") return encodeTable(b.rows);
     if (b.prefix === "linkBlock") return encodeLinkBlock(b.link);

@@ -16,6 +16,8 @@ import {
   applyFormat,
   buildExtensions,
   BUBBLE_BUTTONS,
+  CALLOUT_BTN_SVG,
+  CODE_BLOCK_BTN_SVG,
   COLOR_BUTTON,
   colorButtonHtml,
   COLOR_KEYS,
@@ -28,6 +30,8 @@ import {
   handleImagePaste,
   IMAGE_BTN_SVG,
   IMAGE_SIZES,
+  insertCallout,
+  insertCodeBlock,
   insertImageFile,
   insertMathFormula,
   isImageSelected,
@@ -342,6 +346,10 @@ export default function NotionField({
                   onClick={(e) => { stop(e); tableToolbarRef.current.classList.remove("nf-inserting"); openLinkEditor(editor, { defaultMode: "bookmark" }); }} dangerouslySetInnerHTML={{ __html: LINK_BTN_SVG + "<span>Enlace</span>" }} />
             <button type="button" className="nf-btn" aria-label="Insertar fórmula" onPointerDown={stop}
                   onClick={(e) => { stop(e); tableToolbarRef.current.classList.remove("nf-inserting"); insertMathFormula(editor); }} dangerouslySetInnerHTML={{ __html: MATH_BTN_SVG + "<span>Fórmula</span>" }} />
+            <button type="button" className="nf-btn" aria-label="Insertar bloque de código" onPointerDown={stop}
+                  onClick={(e) => { stop(e); tableToolbarRef.current.classList.remove("nf-inserting"); insertCodeBlock(editor); }} dangerouslySetInnerHTML={{ __html: CODE_BLOCK_BTN_SVG + "<span>Código</span>" }} />
+            <button type="button" className="nf-btn" aria-label="Insertar destacado" onPointerDown={stop}
+                  onClick={(e) => { stop(e); tableToolbarRef.current.classList.remove("nf-inserting"); insertCallout(editor); }} dangerouslySetInnerHTML={{ __html: CALLOUT_BTN_SVG + "<span>Destacado</span>" }} />
           </div>
         </div>
       <EditorContent editor={editor} />

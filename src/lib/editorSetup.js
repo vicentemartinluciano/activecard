@@ -16,10 +16,11 @@ import katex from "katex";
 import { attachEditorTableControls } from "./editorTableControls";
 import { clipboardToEditorHtml, endsWithDisplayMathParagraph } from "./editorPaste";
 import { positionEditorPanel } from "./editorGeometry";
-import { matchMathAt, splitMathSegments } from "./mathLatex";
+import { KATEX_MACROS, matchMathAt, splitMathSegments } from "./mathLatex";
 import { linkDisplayTitle, openExternalLink, sanitizeLinkUrl } from "./richLink";
 
 import { compressFile } from "./imageCompress";
+import { Callout, CALLOUT_BTN_SVG } from "./tiptapCallout";
 import { Image } from "./tiptapImage";
 import { WebBookmark, WebLink } from "./tiptapLink";
 import { EDITOR_TEXT_COLORS, TColor } from "./tiptapTColor";
@@ -203,8 +204,15 @@ const WritingQuote = Blockquote.extend({
 // sigue pasando por el parser normal.
 const WritingStarterKit = StarterKit.extend({
   addExtensions() {
-    return this.parent().map(extension => ["paragraph", "heading"].includes(extension.name)
-      ? extension.extend({ whitespace: "pre" }) : extension);
+    return this.parent().map((extension) => {
+      if (["paragraph", "heading"].includes(extension.name)) {
+        return extension.extend({ whitespace: "pre" });
+      }
+      if (extension.name === "code") {
+        return extension.extend({ excludes: "" });
+      }
+      return extension;
+    });
   },
 });
 
@@ -221,6 +229,7 @@ function renderMathDecorationHtml(latex, display) {
     return katex.renderToString(latex || "", {
       displayMode: display,
       output: "mathml",
+      macros: KATEX_MACROS,
       throwOnError: false,
       strict: "ignore",
     });
@@ -1975,24 +1984,26 @@ export function buildExtensions({ placeholder = "", defaultAlign = "left", table
       // Fuera lo que el formato de ActiveCard no sabe representar.
       heading: { levels: [1, 2, 3] },
       blockquote: false,
-      code: false,
-      codeBlock: false,
+      code: {},
+      codeBlock: {},
       strike: {},
       link: false,
       hardBreak: {},
       // Permite salir de una tabla al párrafo siguiente también con teclado móvil.
       trailingNode: {},
       // Quedan también los atajos tipo Notion: # / ## / ### para títulos,
-      // > para desplegable, " para cita, ~~ tachado, --- divisor, - viñeta y 1. numerada.
+      // > para desplegable, " para cita, ~~ tachado, `código`, ``` bloque de código,
+      // --- divisor, - viñeta y 1. numerada.
     }),
     WritingQuote,
+    Callout,
     Highlight,
     Toggle, ToggleSummary, ToggleContent,
     ReadableTable.configure({ renderWrapper: true, cellMinWidth: tableResizable ? 80 : 200,
       resizable: tableResizable, View: tableResizable ? TableView : ReadableTableView }),
     TableRow,
-    TableCell.extend({ content: "(paragraph | heading | bulletList | orderedList | blockquote | horizontalRule | image | toggle)+" }),
-    TableHeader.extend({ content: "(paragraph | heading | bulletList | orderedList | blockquote | horizontalRule | image | toggle)+" }),
+    TableCell.extend({ content: "(paragraph | heading | bulletList | orderedList | blockquote | codeBlock | callout | horizontalRule | image | toggle)+" }),
+    TableHeader.extend({ content: "(paragraph | heading | bulletList | orderedList | blockquote | codeBlock | callout | horizontalRule | image | toggle)+" }),
     TColor,
     TextAlign.configure({ types: ["paragraph", "heading", "blockquote"], defaultAlignment: defaultAlign }),
     Image,
@@ -2071,6 +2082,9 @@ export const INDENT_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentC
 export const PLUS_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`;
 export const LINK_BTN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
 export const MATH_BTN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6H7l6 6-6 6h11"/></svg>`;
+export const CODE_BTN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`;
+export const CODE_BLOCK_BTN_SVG = CODE_BTN_SVG;
+export { CALLOUT_BTN_SVG };
 
 const CHEVRON_SVG = `<svg class="nf-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 4.5 3 3 3-3"/></svg>`;
 const FORMAT_BADGES = {
@@ -2081,6 +2095,8 @@ const FORMAT_BADGES = {
   quote: "❝",
   bulletList: "•",
   orderedList: "1.",
+  codeBlock: "</>",
+  callout: "💡",
   mixed: "¶",
 };
 
@@ -2114,6 +2130,7 @@ export const BUBBLE_BUTTONS = [
   { key: "underline", label: "Subrayado", html: '<u style="font-size:15px">U</u>' },
   { key: "strike", label: "Tachado", html: '<s style="font-size:15px">S</s>' },
   { key: "highlight", label: "Resaltado", html: HIGHLIGHTER_SVG },
+  { key: "code", label: "Código inline", html: CODE_BTN_SVG },
   { key: "link", label: "Enlace", html: LINK_BTN_SVG },
   { key: "align", label: "Alineación", html: ALIGN_SVG },
 ];
@@ -2212,6 +2229,7 @@ export function copyFormatFromEditor(editor, { toggle = false } = {}) {
   const underline = marks.some((m) => m.type.name === "underline");
   const strike = marks.some((m) => m.type.name === "strike");
   const highlight = marks.some((m) => m.type.name === "highlight");
+  const code = marks.some((m) => m.type.name === "code");
   const colorKey = marks.find((m) => m.type.name === "tcolor")?.attrs?.color || null;
 
   let formatKey = "paragraph";
@@ -2249,7 +2267,7 @@ export function copyFormatFromEditor(editor, { toggle = false } = {}) {
     empty ||
     !$from.sameParent($to) ||
     ($from.parent.isTextblock && selectedText.trim().length > 0 && selectedText.trim() === parentText.trim());
-  const hasInlineMarks = Boolean(bold || italic || underline || strike || highlight || colorKey);
+  const hasInlineMarks = Boolean(bold || italic || underline || strike || highlight || code || colorKey);
 
   const snapshot = {
     bold,
@@ -2257,6 +2275,7 @@ export function copyFormatFromEditor(editor, { toggle = false } = {}) {
     underline,
     strike,
     highlight,
+    code,
     colorKey,
     formatKey,
     textAlign,
@@ -2380,6 +2399,7 @@ export function pasteFormatToEditor(editor, format = copiedFormatState, { disarm
   if (format.underline) chain.setUnderline();
   if (format.strike) chain.setStrike();
   if (format.highlight) chain.setHighlight();
+  if (format.code) chain.setCode();
   if (format.colorKey) chain.setMark("tcolor", { color: format.colorKey });
 
   if (expandedWord) {
@@ -2462,10 +2482,10 @@ export function currentFormat(editor) {
     editor.state.doc.nodesBetween(from, to, (node, pos) => {
       if (!node.isTextblock || pos >= to || pos + node.nodeSize <= from) return;
       const $pos = editor.state.doc.resolve(pos + 1);
-      let key = node.type.name === "heading" ? `heading${node.attrs.level}` : "paragraph";
+      let key = node.type.name === "heading" ? `heading${node.attrs.level}` : node.type.name === "codeBlock" ? "codeBlock" : "paragraph";
       if (key === "paragraph") for (let depth = $pos.depth - 1; depth > 0; depth--) {
         const type = $pos.node(depth).type.name;
-        if (["blockquote", "bulletList", "orderedList"].includes(type)) { key = type === "blockquote" ? "quote" : type; break; }
+        if (["blockquote", "bulletList", "orderedList", "callout"].includes(type)) { key = type === "blockquote" ? "quote" : type; break; }
       }
       formats.add(key);
     });
@@ -2474,6 +2494,8 @@ export function currentFormat(editor) {
   if (editor.isActive("heading", { level: 1 })) return "heading1";
   if (editor.isActive("heading", { level: 2 })) return "heading2";
   if (editor.isActive("heading", { level: 3 })) return "heading3";
+  if (editor.isActive("codeBlock")) return "codeBlock";
+  if (editor.isActive("callout")) return "callout";
   if (editor.isActive("blockquote")) return "quote";
   if (editor.isActive("bulletList")) return "bulletList";
   if (editor.isActive("orderedList")) return "orderedList";
@@ -2487,6 +2509,14 @@ export function applyFormat(editor, key) {
     if (toggleSummaryDepth(editor.state.selection.$from) != null) chain.unwrapToggle();
     else chain.convertToToggle();
     chain.run();
+    return;
+  }
+  if (key === "callout") {
+    editor.chain().focus().toggleCallout().run();
+    return;
+  }
+  if (key === "codeBlock") {
+    editor.chain().focus().toggleCodeBlock().run();
     return;
   }
   const inSummary = toggleSummaryDepth(editor.state.selection.$from) != null;
@@ -2527,6 +2557,7 @@ export function runBubbleAction(editor, key) {
   else if (key === "italic") chain.toggleItalic();
   else if (key === "underline") chain.toggleUnderline();
   else if (key === "strike") chain.toggleStrike();
+  else if (key === "code") chain.toggleCode();
   else if (key === "clear") chain.unsetAllMarks();
   else if (key === "indent") {
     if (toggleSummaryDepth(editor.state.selection.$from) != null) chain.indentToggle();
@@ -2564,6 +2595,12 @@ export const TABLE_BTN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="curre
 export function insertTable(editor) {
   editor.chain().focus().setTextSelection(editor.state.selection.to)
     .insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+}
+export function insertCodeBlock(editor) {
+  return editor.chain().focus().toggleCodeBlock().run();
+}
+export function insertCallout(editor, attrs = {}) {
+  return editor.chain().focus().insertCallout(attrs).run();
 }
 export function mountTableToolbar(editor, host) {
   return attachEditorTableControls(editor, host);

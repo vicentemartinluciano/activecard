@@ -84,6 +84,11 @@ async function main() {
   const tools = createActiveCardTools(store);
   const server = createMcpServer({
     tools,
+    instructions:
+      "ActiveCard soporta en frente/dorso de tarjetas y cuerpo de notas: " +
+      "(1) LaTeX matemático/financiero ($...$ inline y $$...$$ en bloque, ej. \\frac, \\sqrt, \\sum, \\boxed{}, \\cancel{}, \\underbrace{}, \\angl{n}; nunca envuelvas dinero como $100 en $...$); " +
+      "(2) marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[rojo|naranja|amarillo|verde|azul|violeta:texto]], [texto](url)); " +
+      "(3) bloques JSON ricos en `front`, `back` y `note.body`: paragraph, heading, quote, separator, math, code, callout, link, bullets, numbered, toggle, table y spans.",
     onError(error) {
       const msg = error instanceof Error ? error.stack || error.message : String(error);
       process.stderr.write(`[activecard-mcp] ${msg}\n`);

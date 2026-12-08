@@ -84,6 +84,59 @@ export const EDITOR_CSS = TOGGLE_CSS + `
   color: #B7B7C2;
 }
 .nf-root .ProseMirror s { text-decoration: line-through; }
+.nf-root .ProseMirror code {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: #181C28;
+  color: #C8D6FF;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.nf-root .ProseMirror pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #0E111A;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow-x: auto;
+}
+.nf-root .ProseMirror pre code {
+  display: block;
+  background: transparent;
+  color: #E4E9F7;
+  padding: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.nf-root .ProseMirror aside[data-type="callout"] {
+  margin: 8px 0;
+  padding: 10px 12px 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(70, 104, 232, 0.28);
+  border-left: 3.5px solid #4668E8;
+  background: rgba(70, 104, 232, 0.10);
+}
+.nf-root .ProseMirror aside[data-type="callout"][data-tone="verde"] {
+  border-color: rgba(70, 167, 88, 0.28);
+  border-left-color: #46A758;
+  background: rgba(70, 167, 88, 0.10);
+}
+.nf-root .ProseMirror aside[data-type="callout"][data-tone="rojo"] {
+  border-color: rgba(229, 72, 77, 0.28);
+  border-left-color: #E5484D;
+  background: rgba(229, 72, 77, 0.10);
+}
+.nf-root .ProseMirror aside[data-type="callout"][data-tone="amarillo"] {
+  border-color: rgba(255, 197, 61, 0.28);
+  border-left-color: #FFC53D;
+  background: rgba(255, 197, 61, 0.10);
+}
+.nf-root .ProseMirror aside[data-type="callout"][data-tone="violeta"] {
+  border-color: rgba(158, 110, 222, 0.28);
+  border-left-color: #9E6EDE;
+  background: rgba(158, 110, 222, 0.10);
+}
 /* Cara con default centrado (el frente): los párrafos "sin tocar" se ven
    centrados en el editor (WYSIWYG). Un text-align inline explícito (izq/der)
    gana por especificidad, así se puede forzar otra alineación. */

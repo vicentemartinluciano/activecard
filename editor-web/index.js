@@ -19,6 +19,8 @@ import {
   applyFormat,
   buildExtensions,
   BUBBLE_BUTTONS,
+  CALLOUT_BTN_SVG,
+  CODE_BLOCK_BTN_SVG,
   COLOR_BUTTON,
   colorButtonHtml,
   COLOR_KEYS,
@@ -31,6 +33,8 @@ import {
   handleImagePaste,
   IMAGE_BTN_SVG,
   IMAGE_SIZES,
+  insertCallout,
+  insertCodeBlock,
   insertImageFile,
   insertMathFormula,
   isImageSelected,
@@ -216,6 +220,20 @@ mathMenuBtn.innerHTML = MATH_BTN_SVG + "<span>Fórmula</span>";
 mathMenuBtn.addEventListener("pointerdown", (event) => event.preventDefault());
 mathMenuBtn.addEventListener("click", () => { host.classList.remove("nf-inserting"); insertMathFormula(editor); });
 insertMenu.appendChild(mathMenuBtn);
+const codeMenuBtn = document.createElement("button");
+codeMenuBtn.type = "button"; codeMenuBtn.className = "nf-btn";
+codeMenuBtn.setAttribute("aria-label", "Insertar bloque de código");
+codeMenuBtn.innerHTML = CODE_BLOCK_BTN_SVG + "<span>Código</span>";
+codeMenuBtn.addEventListener("pointerdown", (event) => event.preventDefault());
+codeMenuBtn.addEventListener("click", () => { host.classList.remove("nf-inserting"); insertCodeBlock(editor); });
+insertMenu.appendChild(codeMenuBtn);
+const calloutMenuBtn = document.createElement("button");
+calloutMenuBtn.type = "button"; calloutMenuBtn.className = "nf-btn";
+calloutMenuBtn.setAttribute("aria-label", "Insertar destacado");
+calloutMenuBtn.innerHTML = CALLOUT_BTN_SVG + "<span>Destacado</span>";
+calloutMenuBtn.addEventListener("pointerdown", (event) => event.preventDefault());
+calloutMenuBtn.addEventListener("click", () => { host.classList.remove("nf-inserting"); insertCallout(editor); });
+insertMenu.appendChild(calloutMenuBtn);
 
 const formatEls = {};
 for (const def of FORMAT_OPTIONS) {

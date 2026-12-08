@@ -2,6 +2,7 @@ import katex from "katex";
 import { useMemo } from "react";
 import { StyleSheet } from "react-native";
 
+import { KATEX_MACROS } from "../lib/mathLatex";
 import NativeMathFormula from "./MathFormula.js";
 import { colors } from "../theme";
 
@@ -48,6 +49,7 @@ export default function MathFormula({ latex, display = false, style }) {
       return katex.renderToString(latex || "", {
         displayMode: display,
         output: "mathml",
+        macros: KATEX_MACROS,
         throwOnError: false,
         strict: "ignore",
       });

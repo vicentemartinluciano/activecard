@@ -1,5 +1,14 @@
 import { validColumnWidths } from "./richTable";
-import { decodeFormatted, decodeList, LIST_SENTINEL, FORMATTED_SENTINEL } from "./richContent";
+import {
+  CALLOUT_SENTINEL,
+  CODE_BLOCK_SENTINEL,
+  decodeCallout,
+  decodeCodeBlock,
+  decodeFormatted,
+  decodeList,
+  LIST_SENTINEL,
+  FORMATTED_SENTINEL,
+} from "./richContent";
 import { decodeLinkBlock, LINK_BLOCK_SENTINEL, matchMarkdownLinkAt } from "./richLink";
 import { matchMathAt } from "./mathLatex";
 
@@ -116,6 +125,18 @@ function parseLine(line, inherited) {
       }
     }
 
+    // Código inline (`...`): protege guiones bajos, asteriscos y signos $ internos.
+    if (line[i] === "`" && !inherited.code) {
+      const closeIdx = line.indexOf("`", i + 1);
+      if (closeIdx > i + 1) {
+        flushText(buffer);
+        buffer = "";
+        spans.push({ text: line.slice(i + 1, closeIdx), ...inherited, code: true });
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
     // Color: [[clave:contenido]]
     if (line[i] === "[" && line[i + 1] === "[") {
       const m = COLOR_RE.exec(line.slice(i));
@@ -195,14 +216,14 @@ export function parseRich(text) {
 
     const nextAlign = ALIGN_BY_CHAR[lines[i + 1][0]] ? lines[i + 1][0] : "";
     const nextContent = nextAlign ? lines[i + 1].slice(1) : lines[i + 1];
-    if (BLOCK_BY_CHAR[nextContent[0]] || [QUOTE_START_SENTINEL, IMG_SENTINEL, TABLE_SENTINEL, TOGGLE_SENTINEL, LIST_SENTINEL, FORMATTED_SENTINEL, LINK_BLOCK_SENTINEL].some(prefix => nextContent.startsWith(prefix))) continue;
+    if (BLOCK_BY_CHAR[nextContent[0]] || [QUOTE_START_SENTINEL, IMG_SENTINEL, TABLE_SENTINEL, TOGGLE_SENTINEL, LIST_SENTINEL, FORMATTED_SENTINEL, LINK_BLOCK_SENTINEL, CODE_BLOCK_SENTINEL, CALLOUT_SENTINEL].some(prefix => nextContent.startsWith(prefix))) continue;
 
     lines[i + 1] = `${nextAlign || legacy[1]}${BLOCK_SENTINELS.quote}${nextContent}`;
     lines.splice(i, 1);
     i--;
   }
   const isSentinelLine = (line) =>
-    [QUOTE_START_SENTINEL, IMG_SENTINEL, TABLE_SENTINEL, TOGGLE_SENTINEL, LIST_SENTINEL, FORMATTED_SENTINEL, LINK_BLOCK_SENTINEL].some(
+    [QUOTE_START_SENTINEL, IMG_SENTINEL, TABLE_SENTINEL, TOGGLE_SENTINEL, LIST_SENTINEL, FORMATTED_SENTINEL, LINK_BLOCK_SENTINEL, CODE_BLOCK_SENTINEL, CALLOUT_SENTINEL].some(
       (prefix) => line.startsWith(prefix)
     );
 
@@ -214,12 +235,38 @@ export function parseRich(text) {
     if (formatted) { out.push({ type: "formatted", ...formatted }); i += 1; continue; }
     const list = decodeList(line);
     if (list) { out.push({ type: "list", ...list, spans: [] }); i += 1; continue; }
+    const codeBlock = decodeCodeBlock(line);
+    if (codeBlock) { out.push({ type: "codeBlock", ...codeBlock, spans: [] }); i += 1; continue; }
+    const callout = decodeCallout(line);
+    if (callout) { out.push({ type: "callout", ...callout, spans: [] }); i += 1; continue; }
     const toggle = decodeToggle(line);
     if (toggle) { out.push({ type: "toggle", ...toggle, spans: [] }); i += 1; continue; }
     const rows = decodeTable(line);
     if (rows) { out.push({ type: "table", rows, spans: [] }); i += 1; continue; }
     const linkBlock = decodeLinkBlock(line);
     if (linkBlock) { out.push({ type: "linkBlock", link: linkBlock, spans: [] }); i += 1; continue; }
+
+    // Bloques de código cercados en Markdown literal (```lang ... ```)
+    const fenceOpen = /^```([a-zA-Z0-9_+#.-]{0,32})\s*$/.exec(line.trim());
+    if (fenceOpen) {
+      let fenceClose = -1;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (/^```\s*$/.test(lines[j].trim())) {
+          fenceClose = j;
+          break;
+        }
+      }
+      if (fenceClose !== -1) {
+        out.push({
+          type: "codeBlock",
+          language: fenceOpen[1] ? fenceOpen[1].toLowerCase() : "",
+          code: lines.slice(i + 1, fenceClose).join("\n"),
+          spans: [],
+        });
+        i = fenceClose + 1;
+        continue;
+      }
+    }
 
     const stripped = line.replace(ALIGN_STRIP_RE, "").trim();
     const opensMultilineDisplay =
@@ -263,6 +310,8 @@ export function toPlainText(text) {
     .map((block) => {
       if (block.type === "list") return block.items.map(toPlainText).join("\n");
       if (block.type === "formatted") return block.spans.map(span => span.text).join("");
+      if (block.type === "codeBlock") return block.code;
+      if (block.type === "callout") return toPlainText(block.content);
       if (block.type === "toggle") return [toPlainText(block.summary), toPlainText(block.content)].filter(Boolean).join("\n");
       if (block.type === "table") return block.rows.map((row) => row.map((cell) => toPlainText(cell.text)).join(" | ")).join("\n");
       if (block.type === "linkBlock") return block.link.title ? `${block.link.title} (${block.link.url})` : block.link.url;
@@ -283,6 +332,8 @@ export function hasRichContent(text) {
     (block.type === "list" && block.items.some(hasRichContent)) ||
     block.type === "table" ||
     block.type === "linkBlock" ||
+    (block.type === "codeBlock" && Boolean(block.code.trim())) ||
+    (block.type === "callout" && hasRichContent(block.content)) ||
     (block.type === "toggle" && hasRichContent(block.content)) ||
     block.spans.some((span) => span.text.includes(IMG_SENTINEL)));
 }

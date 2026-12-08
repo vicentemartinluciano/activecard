@@ -454,6 +454,7 @@ const BLOCK_CONTAINERS = new Set([
   "details",
   "summary",
   "pre",
+  "aside",
   "img",
 ]);
 
@@ -574,7 +575,10 @@ function stripUnsafeAttrs(doc, root) {
     const savedColspan = tag === "td" || tag === "th" ? el.getAttribute("colspan") : null;
     const savedRowspan = tag === "td" || tag === "th" ? el.getAttribute("rowspan") : null;
     const savedColwidth = tag === "td" || tag === "th" ? el.getAttribute("colwidth") : null;
-    const savedType = tag === "details" ? el.getAttribute("data-type") : null;
+    const savedType = tag === "details" || tag === "aside" ? el.getAttribute("data-type") : null;
+    const savedTone = tag === "aside" ? el.getAttribute("data-tone") : null;
+    const savedIcon = tag === "aside" ? el.getAttribute("data-icon") : null;
+    const savedCodeLang = tag === "code" || tag === "pre" ? /\blanguage-[a-zA-Z0-9_+#.-]{1,32}\b/.exec(el.getAttribute("class") || "")?.[0] || null : null;
     const savedOpen = tag === "details" && el.hasAttribute("open");
     const savedToggleAttr = tag === "details" && el.hasAttribute("data-nf-toggle");
 
@@ -587,6 +591,9 @@ function stripUnsafeAttrs(doc, root) {
     if (savedRowspan) el.setAttribute("rowspan", savedRowspan);
     if (savedColwidth) el.setAttribute("colwidth", savedColwidth);
     if (savedType) el.setAttribute("data-type", savedType);
+    if (savedTone) el.setAttribute("data-tone", savedTone);
+    if (savedIcon) el.setAttribute("data-icon", savedIcon);
+    if (savedCodeLang) el.setAttribute("class", savedCodeLang);
     if (savedOpen) el.setAttribute("open", "");
     if (savedToggleAttr) el.setAttribute("data-nf-toggle", "");
   }
@@ -613,8 +620,8 @@ function collapseHtmlWhitespaceInTextNodes(doc, root) {
   }
 
   // Eliminar nodos solo-whitespace entre bloques (indentación HTML entre </p> y <p>/<div>).
-  const blockLevelContainers = new Set(["body", "blockquote", "ul", "ol", "table", "thead", "tbody", "tfoot", "tr", "details"]);
-  const blockTagNames = new Set(["p", "h1", "h2", "h3", "div", "ul", "ol", "li", "blockquote", "table", "hr", "details", "pre"]);
+  const blockLevelContainers = new Set(["body", "blockquote", "ul", "ol", "table", "thead", "tbody", "tfoot", "tr", "details", "aside"]);
+  const blockTagNames = new Set(["p", "h1", "h2", "h3", "div", "ul", "ol", "li", "blockquote", "table", "hr", "details", "pre", "aside"]);
   for (const tn of textNodes) {
     if (!tn.isConnected || /\S/.test(tn.nodeValue || "")) continue;
     const parentTag = (tn.parentElement?.tagName || "").toLowerCase();
@@ -991,7 +998,23 @@ function inlineMarkdownSegmentToHtml(segment) {
     idx += 1;
   }
 
-  let text = escapeHtml(withLinkTokens);
+  // Extraer código inline (`...`) antes de marcas **, ==, __, ~~, * para proteger guiones bajos.
+  let withCodeTokens = "";
+  let cIdx = 0;
+  while (cIdx < withLinkTokens.length) {
+    if (withLinkTokens[cIdx] === "`") {
+      const closeCode = withLinkTokens.indexOf("`", cIdx + 1);
+      if (closeCode > cIdx + 1) {
+        withCodeTokens += hold(`<code>${escapeHtml(withLinkTokens.slice(cIdx + 1, closeCode))}</code>`);
+        cIdx = closeCode + 1;
+        continue;
+      }
+    }
+    withCodeTokens += withLinkTokens[cIdx];
+    cIdx += 1;
+  }
+
+  let text = escapeHtml(withCodeTokens);
 
   text = text.replace(/\*\*([^*\n]+?)\*\*/g, (_, inner) => hold(`<strong>${inlineMarkdownSegmentToHtmlRaw(inner)}</strong>`));
   text = text.replace(/==([^=\n]+?)==/g, (_, inner) => hold(`<mark>${inlineMarkdownSegmentToHtmlRaw(inner)}</mark>`));
@@ -1076,6 +1099,8 @@ function hasMarkdownLink(text) {
 
 function hasMarkdownOrMathSignal(text) {
   if (hasMathSyntax(text)) return true;
+  if (/(?:^|\n)\s*```/.test(text)) return true;
+  if (/`[^`\n]+`/.test(text)) return true;
   if (/(?:^|\n)\s*(?:\$\$|\\\[)/.test(text)) return true;
   if (/(?:^|\n)\s*#{1,6}\s+\S/.test(text)) return true;
   if (/\*\*[^*\n]+\*\*|==[^=\n]+==|~~[^~\n]+~~|__[^_\n]+__/.test(text)) return true;
@@ -1098,7 +1123,7 @@ export function markdownClipboardToHtml(plain) {
   let text = String(plain).replace(/\r\n?/g, "\n");
   if (!text.trim()) return null;
 
-  const fenced = /^```(?:markdown|md|latex|tex)?\s*\n([\s\S]*?)\n```$/.exec(text.trim());
+  const fenced = /^```(?:markdown|md|latex|tex)\s*\n([\s\S]*?)\n```$/.exec(text.trim());
   if (fenced) {
     text = fenced[1];
   }
@@ -1116,6 +1141,26 @@ export function markdownClipboardToHtml(plain) {
     if (!trimmed) {
       i += 1;
       continue;
+    }
+
+    // 0. Bloque de código cercado Markdown (```lang ... ```).
+    const fenceOpen = /^```([a-zA-Z0-9_+#.-]{0,32})\s*$/.exec(trimmed);
+    if (fenceOpen) {
+      let fenceClose = -1;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (/^```\s*$/.test(lines[j].trim())) {
+          fenceClose = j;
+          break;
+        }
+      }
+      if (fenceClose !== -1) {
+        const lang = fenceOpen[1] ? fenceOpen[1].toLowerCase() : "";
+        const langAttr = lang ? ` class="language-${escapeHtml(lang)}"` : "";
+        const codeText = lines.slice(i + 1, fenceClose).join("\n");
+        out.push(`<pre><code${langAttr}>${escapeHtml(codeText)}</code></pre>`);
+        i = fenceClose + 1;
+        continue;
+      }
     }
 
     // 1. Bloque display math $$...$$ o \[...\] (una o múltiples líneas).
@@ -1287,7 +1332,7 @@ export function markdownClipboardToHtml(plain) {
 }
 
 const MATH_OR_SEMANTIC_HTML_RE =
-  /(?:data-(?:math|latex|tex|equation|link-url)\b|\bkatex(?:-display|-mathml)?\b|\bmath-(?:block|inline|display)\b|\bmwe-math-element\b|\b(?:ac|nf)-math-(?:block|inline)\b|<mjx-container\b|<math[\s>]|type\s*=\s*["']math\/tex|<(?:strong|em|u|s|del|mark|a|h[1-6]|ul|ol|li|table|blockquote|details)\b)/i;
+  /(?:data-(?:math|latex|tex|equation|link-url)\b|\bkatex(?:-display|-mathml)?\b|\bmath-(?:block|inline|display)\b|\bmwe-math-element\b|\b(?:ac|nf)-math-(?:block|inline)\b|<mjx-container\b|<math[\s>]|type\s*=\s*["']math\/tex|<(?:strong|em|u|s|del|mark|code|aside|a|h[1-6]|ul|ol|li|table|blockquote|details)\b)/i;
 
 function isPlainTextOnlyHtml(html, plain) {
   if (!html) return false;

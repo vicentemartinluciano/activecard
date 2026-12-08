@@ -118,4 +118,30 @@ describe("RichText y renderizadores matemáticos", () => {
       });
     }
   });
+
+  test("renderiza LaTeX financiero (\\boxed, \\cancel, \\angl, \\underbrace), código inline, bloques de código y callouts", () => {
+    const sample = [
+      "Usá `TEA` y \\boxed{a_{\\angl{n} i}} en $V = \\boxed{C} + \\cancel{0} + \\underbrace{a+b}_{\\text{base}}$.",
+      "```sql",
+      "SELECT id, saldo FROM cuotas;",
+      "```",
+      "\uE036%7B%22tone%22%3A%22rojo%22%2C%22icon%22%3A%22%E2%9A%A0%EF%B8%8F%22%2C%22content%22%3A%22**Regla**%3A%20%60i%20%3E%20d%60%22%7D",
+    ].join("\n");
+
+    let tree;
+    try {
+      act(() => {
+        tree = create(<RichText text={sample} />);
+      });
+      const json = JSON.stringify(tree.toJSON());
+      expect(json).toContain('"TEA"');
+      expect(json).toContain('"SQL"');
+      expect(json).toContain("SELECT id, saldo FROM cuotas;");
+      expect(json).toContain('"Regla"');
+      expect(json).toContain('"i > d"');
+      expect(json).toContain('"base"');
+    } finally {
+      act(() => tree?.unmount());
+    }
+  });
 });

@@ -155,7 +155,8 @@ APK vigente; revisar los parches nativos junto con el próximo APK.
 - Generación y análisis complejo: `xhigh`.
 - `GENERATOR_SYSTEM`: genera propuestas de tarjetas; siempre pasan por preselección.
 - La generación describe bloques JSON y `generatedCardFormat.js` los convierte a
-  formatos reales (listas, títulos, citas, tablas, desplegables y spans E033).
+  formatos reales (listas, títulos, citas, tablas, desplegables, bloques `math`,
+  `code`, `callout`, `link` y spans E033).
   Mantener lectura de respuestas de texto anteriores, validación visible y
   verificador de ida/vuelta por el editor. No incorporar tarjetas privadas al prompt.
 - `GYM_ASSISTANT_SYSTEM`: chat general con acciones estructuradas confirmables.
@@ -195,8 +196,11 @@ APK vigente; revisar los parches nativos junto con el próximo APK.
   tres acciones de `CardActions`. Los filtros del mazo suman `Con fallos`, `Nuevas` y
   `Vencidas hoy`. Estudio muestra el mazo de origen en repaso diario/puntos débiles,
   los intervalos FSRS proyectados y un atajo para reformular en el Gimnasio tarjetas con
-  `lapses >= 3`. E032/E033 conservan
-  listas complejas y spans exactos; el lector nuevo conserva tarjetas anteriores,
+  `lapses >= 3`. E032/E033/E035/E036 conservan
+  listas complejas, spans exactos (incluyendo código inline `` `...` ``), bloques de
+  código y callouts; además el parser LaTeX soporta notación financiera/avanzada
+  (`\angl{n}`, `\boxed{}`, `\cancel{}`, `\underbrace{}`, `\overbrace{}`). El
+  lector nuevo conserva tarjetas anteriores (incluidos fences Markdown ```` ``` ````),
   pero clientes anteriores deben actualizarse antes de editar esos formatos.
   Reglas y compatibilidad en `docs/EDITOR-ESCRITURA.md`.
 

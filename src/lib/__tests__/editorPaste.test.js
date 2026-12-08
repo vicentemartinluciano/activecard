@@ -291,4 +291,12 @@ describe("editorPaste — normalización de fórmulas y formato rico al pegar", 
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getHTML()).toContain("$$V = \\frac{c}{i}$$");
   });
+
+  test("pega bloques cercados Markdown y código inline sin dañar guiones bajos", () => {
+    const md = "Usá `precio_unitario_historico` en:\n```sql\nSELECT * FROM items WHERE activo = 1;\n```";
+    const html = markdownClipboardToHtml(md);
+    expect(html).toBe(
+      '<p>Usá <code>precio_unitario_historico</code> en:</p><pre><code class="language-sql">SELECT * FROM items WHERE activo = 1;</code></pre>'
+    );
+  });
 });

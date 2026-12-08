@@ -61,9 +61,17 @@ nuevo incorpora dos extensiones:
 
 - `E032`: lista compleja con `ordered`, `start` e `items` recursivos. Conserva
   niveles, párrafos adicionales, tablas, imágenes y desplegables dentro de ítems.
-- `E033`: bloque con tipo, alineación y spans exactos. Se usa cuando las marcas
-  anteriores no pueden representar la combinación de estilos, un salto interno
-  o caracteres literales sin reinterpretarlos.
+- `E033`: bloque con tipo, alineación y spans exactos (incluyendo `code` inline y
+  `link`). Se usa cuando las marcas anteriores no pueden representar la combinación
+  de estilos, un salto interno o caracteres literales sin reinterpretarlos.
+- `E035`: bloque de código (`language`, `code`), compatible también con fences
+  Markdown literales (```` ```lang ... ``` ````) en lectura y pegado.
+- `E036`: callout/destacado (`tone` en `azul|verde|rojo|amarillo|violeta`, `icon`
+  opcional y `content` recursivo en marcas).
+- LaTeX (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`): el lector y el editor comparten
+  el scanner `mathLatex.js` con macros financieros/actuariales (`\angl{n}`),
+  `\boxed{}`, `\cancel{}`, `\underbrace{}`/`\overbrace{}`, alineación `aligned`
+  y protección automática frente a montos de dinero (`$100`).
 
 Los payloads son JSON codificado en URI con validación de tipos y atributos
 admitidos. Las claves de estilos tienen un orden canónico para que guardar y

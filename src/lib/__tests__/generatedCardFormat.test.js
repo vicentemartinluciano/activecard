@@ -38,3 +38,22 @@ test('spans exactos conservan estilos combinados y saltos internos sin Markdown 
   expect(decodeFormatted(back)).toMatchObject({ kind: 'p', align: 'center', spans });
   expect(decodeFormatted(htmlToMarks(marksToHtml(back)))).toMatchObject({ align: 'center', spans });
 });
+
+test('soporta math, code, callout, link, spans con code/link, align con text y celdas vacías', () => {
+  const back = compileGeneratedBack([
+    { type: 'heading', level: 2, align: 'center', text: 'Fórmula de TEA' },
+    { type: 'math', latex: '\\boxed{i_e = (1+i)^{365/m} - 1}' },
+    { type: 'code', language: 'sql', code: 'SELECT id FROM tasas;' },
+    { type: 'callout', tone: 'rojo', icon: '⚠️', blocks: [{ type: 'paragraph', text: 'No confundir con TNAV.' }] },
+    { type: 'link', url: 'https://example.com/guia', title: 'Guía', variant: 'card' },
+    { type: 'paragraph', spans: [{ text: 'Columna ', bold: true }, { text: 'tasa_ea', code: true }, { text: ' ver ', link: { href: 'https://example.com', display: 'inline' } }] },
+    { type: 'table', hasHeader: false, rows: [['A', ''], ['1', '2']] },
+  ]);
+  const html = marksToHtml(back);
+  expect(html).toContain('$$\\boxed{i_e = (1+i)^{365/m} - 1}$$');
+  expect(html).toContain('<pre><code class="language-sql">SELECT id FROM tasas;</code></pre>');
+  expect(html).toContain('<aside data-type="callout" data-tone="rojo"');
+  expect(html).toContain('data-link-url="https://example.com/guia"');
+  expect(html).toContain('<code>tasa_ea</code>');
+  expect(html).toContain('<td><p></p></td>');
+});

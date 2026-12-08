@@ -79,4 +79,25 @@ describe("mathLatex scanner y parser", () => {
       align: null,
     });
   });
+
+  test("parsea notación financiera y avanzada: \\boxed, \\cancel, \\angl, \\underbrace, \\overbrace, \\Big y aligned", () => {
+    const fin = parseLatex("\\boxed{a_{\\angl{n} i}} = \\underbrace{(1+i)^n}_{\\text{factor}} - \\cancel{1} \\mid \\uparrow");
+    expect(fin.items.some((n) => n.type === "boxed")).toBe(true);
+    expect(fin.items.some((n) => n.type === "script" && n.base?.type === "brace" && n.base.pos === "under")).toBe(true);
+    expect(fin.items.some((n) => n.type === "cancel")).toBe(true);
+    expect(fin.items.some((n) => n.type === "symbol" && n.value === "∣")).toBe(true);
+    expect(fin.items.some((n) => n.type === "symbol" && n.value === "↑")).toBe(true);
+
+    const boxed = fin.items.find((n) => n.type === "boxed");
+    expect(boxed.body.items[0].sub.items.some((n) => n.type === "angl")).toBe(true);
+
+    const over = parseLatex("\\Big(\\overbrace{a+b}^{k}\\Big)");
+    expect(over.items.some((n) => n.type === "script" && n.base?.type === "brace" && n.base.pos === "over")).toBe(true);
+    expect(JSON.stringify(over)).not.toContain("\\\\Big");
+
+    const aligned = parseLatex("\\begin{aligned} V &= C(1+i)^n \\\\ i &= (1+d)^{-1}-1 \\end{aligned}");
+    const matrix = aligned.items.find((n) => n.type === "matrix");
+    expect(matrix.env).toBe("aligned");
+    expect(matrix.rows).toHaveLength(2);
+  });
 });

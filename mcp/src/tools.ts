@@ -61,6 +61,40 @@ function readDailyLimits(doc: SyncDocument): { maxReviews: number; maxNew: numbe
   };
 }
 
+function compileMcpRichField(raw: unknown, fieldName: string, { allowEmpty = false } = {}): string {
+  if (raw === undefined || raw === null) {
+    if (allowEmpty) return "";
+    throw new Error(`${fieldName} es obligatorio.`);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!allowEmpty && !trimmed) {
+      throw new Error(`${fieldName} no puede quedar vacío.`);
+    }
+    return trimmed;
+  }
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) {
+      if (allowEmpty) return "";
+      throw new Error(`${fieldName} no puede ser una lista vacía de bloques.`);
+    }
+    try {
+      const compiled = compileGeneratedBack(raw);
+      if (!allowEmpty && !hasRichContent(compiled)) {
+        throw new Error(`${fieldName} requiere contenido válido.`);
+      }
+      return compiled;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.includes("requiere contenido válido")) throw error;
+      throw new Error(
+        `${fieldName} contiene bloques ricos inválidos. Bloques válidos: paragraph, heading, quote, separator, bullets, numbered, toggle, table, math, code, callout, link (y spans con bold, italic, underline, strike, highlight, code, color, link).`
+      );
+    }
+  }
+  throw new Error(`${fieldName} debe ser un string o una lista de bloques JSON ricos.`);
+}
+
 function buildExcerpt(body: string): string {
   return toPlainText(String(body || ""))
     .replace(/\s+/g, " ")
@@ -185,6 +219,18 @@ function serializeNoteSummary(doc: SyncDocument, id: string, note: NoteRow) {
     deckIds: links.decks.map((d) => d.id),
     folderIds: links.folders.map((f) => f.id),
     tagNames: links.tags.map((t) => t.name),
+  };
+}
+
+function serializeGymChatSummary(doc: SyncDocument, id: string, chat: SyncDocument["gym_chats"][string]) {
+  const messages = Object.values(doc.gym_messages).filter((m) => m.chat_id === id);
+  return {
+    id,
+    title: chat.title,
+    originCardId: chat.origin_card_id ?? null,
+    messageCount: messages.length,
+    createdAt: chat.created_at,
+    updatedAt: chat.updated_at,
   };
 }
 
@@ -688,9 +734,9 @@ function executeSingleAction(
     case "create_card": {
       const deckId = resolveRefId(rawAction.deckId, ctx.refMap);
       if (!doc.decks[deckId]) throw new Error(`El mazo ${deckId} no existe.`);
-      const front = asOptionalString(rawAction.front)?.trim() || "";
-      if (!front) throw new Error("create_card requiere un frente no vacío.");
-      const compiledBack = compileGeneratedBack(rawAction.back);
+      const front = compileMcpRichField(rawAction.front, "create_card.front");
+      if (!hasRichContent(front)) throw new Error("create_card requiere un frente no vacío.");
+      const compiledBack = compileMcpRichField(rawAction.back, "create_card.back");
       if (!hasRichContent(compiledBack)) {
         throw new Error("create_card requiere un dorso con contenido válido.");
       }
@@ -757,12 +803,12 @@ function executeSingleAction(
         card.deck_id = nextDeckId;
       }
       if (rawAction.front !== undefined) {
-        const front = asOptionalString(rawAction.front)?.trim() || "";
-        if (!front) throw new Error("El frente de la tarjeta no puede quedar vacío.");
+        const front = compileMcpRichField(rawAction.front, "update_card.front");
+        if (!hasRichContent(front)) throw new Error("El frente de la tarjeta no puede quedar vacío.");
         card.front = front;
       }
       if (rawAction.back !== undefined) {
-        const compiledBack = compileGeneratedBack(rawAction.back);
+        const compiledBack = compileMcpRichField(rawAction.back, "update_card.back");
         if (!hasRichContent(compiledBack)) {
           throw new Error("El dorso de la tarjeta no puede quedar vacío.");
         }
@@ -805,8 +851,8 @@ function executeSingleAction(
     case "create_note": {
       const title = typeof rawAction.title === "string" ? rawAction.title : "";
       const description = typeof rawAction.description === "string" ? rawAction.description : "";
-      const body = typeof rawAction.body === "string" ? rawAction.body : "";
-      if (!title.trim() && !description.trim() && !body.trim()) {
+      const body = compileMcpRichField(rawAction.body ?? "", "create_note.body", { allowEmpty: true });
+      if (!title.trim() && !description.trim() && !hasRichContent(body)) {
         throw new Error("create_note requiere al menos título, descripción o cuerpo.");
       }
       const icon =
@@ -875,7 +921,7 @@ function executeSingleAction(
       if (rawAction.title !== undefined) note.title = String(rawAction.title ?? "");
       if (rawAction.description !== undefined) note.description = String(rawAction.description ?? "");
       if (rawAction.body !== undefined) {
-        note.body = String(rawAction.body ?? "");
+        note.body = compileMcpRichField(rawAction.body, "update_note.body", { allowEmpty: true });
         note.excerpt = buildExcerpt(note.body);
       }
       if (Object.prototype.hasOwnProperty.call(rawAction, "icon")) {
@@ -1140,11 +1186,15 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_list_library",
       description:
-        "Lista carpetas (jerárquicas), mazos, tarjetas, notas, archivos de mazos y etiquetas de la biblioteca con filtros.",
+        "Lista carpetas (jerárquicas), mazos, tarjetas, notas, archivos de mazos, chats del Gimnasio y etiquetas de la biblioteca con filtros.",
       inputSchema: {
         type: "object",
         properties: {
-          entity: { type: "string", enum: ["all", "folders", "decks", "deck_files", "cards", "notes", "tags"], default: "all" },
+          entity: {
+            type: "string",
+            enum: ["all", "folders", "decks", "deck_files", "cards", "notes", "gym_chats", "tags"],
+            default: "all",
+          },
           folderId: { type: "string" },
           deckId: { type: "string" },
           tag: { type: "string" },
@@ -1239,6 +1289,13 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
           out.deckFiles = files.slice(0, limit);
         }
 
+        if (entity === "gym_chats" || (entity === "all" && Object.keys(doc.gym_chats || {}).length > 0)) {
+          out.gymChats = Object.entries(doc.gym_chats || {})
+            .sort(([, a], [, b]) => b.updated_at.localeCompare(a.updated_at))
+            .map(([id, chat]) => serializeGymChatSummary(doc, id, chat))
+            .slice(0, limit);
+        }
+
         return out;
       },
     },
@@ -1246,12 +1303,16 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_search",
       description:
-        "Búsqueda normalizada (sin tildes ni mayúsculas) sobre carpetas, mazos, tarjetas (texto plano), notas y archivos adjuntos de mazos.",
+        "Búsqueda normalizada (sin tildes ni mayúsculas) sobre carpetas, mazos, tarjetas (texto plano), notas, archivos adjuntos de mazos y chats del Gimnasio.",
       inputSchema: {
         type: "object",
         properties: {
           query: { type: "string" },
-          scope: { type: "string", enum: ["all", "folders", "decks", "cards", "notes", "deck_files"], default: "all" },
+          scope: {
+            type: "string",
+            enum: ["all", "folders", "decks", "cards", "notes", "deck_files", "gym_chats"],
+            default: "all",
+          },
           limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
         },
         required: ["query"],
@@ -1315,6 +1376,22 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
             .map(([id, file]) => serializeDeckFileSummary(doc, id, file));
           if (scope === "deck_files" || matchedFiles.length > 0) {
             result.deckFiles = matchedFiles;
+          }
+        }
+
+        if (scope === "all" || scope === "gym_chats") {
+          const matchedChats = Object.entries(doc.gym_chats || {})
+            .filter(([chatId, chat]) => {
+              if (matches(chat.title)) return true;
+              return Object.values(doc.gym_messages).some(
+                (msg) => msg.chat_id === chatId && matches(toPlainText(msg.text))
+              );
+            })
+            .sort(([, a], [, b]) => b.updated_at.localeCompare(a.updated_at))
+            .slice(0, limit)
+            .map(([id, chat]) => serializeGymChatSummary(doc, id, chat));
+          if (scope === "gym_chats" || matchedChats.length > 0) {
+            result.gymChats = matchedChats;
           }
         }
 
@@ -1575,14 +1652,22 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_apply_action",
       description:
-        "Aplica una acción atómica validada sobre carpetas, mazos, archivos de mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Devuelve undoToken si modifica la nube.",
+        "Aplica una acción atómica validada sobre carpetas, mazos, archivos de mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Devuelve undoToken si modifica la nube. Frente (`front`), dorso (`back`) y notas (`body`) admiten LaTeX ($...$ inline y $$...$$ en bloque, ej. \\frac, \\boxed, \\cancel, \\underbrace, \\angl; nunca envolver dinero como $100), marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[color:texto]], [texto](url)) O una lista de bloques JSON ricos.",
       inputSchema: {
         type: "object",
         properties: {
           action: {
             type: "object",
             description:
-              "Objeto con `type` (create_folder, rename_folder, move_folder, delete_folder, create_deck, update_deck, delete_deck, attach_deck_file, delete_deck_file, create_card, update_card, delete_card, create_note, update_note, delete_note, update_daily_limits) y sus campos.",
+              "Objeto con `type` y campos según acción (admite `refId` y referencias `$ref:<refId>` en lotes). Acciones: " +
+              "`create_folder` ({name, parentId?}), `rename_folder` ({folderId, name}), `move_folder` ({folderId, parentId}), `delete_folder` ({folderId, confirmName, deleteDeckIds?}), " +
+              "`create_deck` ({name, folderId?, priority?, icon?, tagNames?}), `update_deck` ({deckId, name?, folderId?, priority?, icon?, tagNames?}), `delete_deck` ({deckId, confirmName}), " +
+              "`attach_deck_file` ({deckId, name, kind:'text'|'file', mimeType?, textContent?, base64Content?}), `delete_deck_file` ({fileId, confirmDelete:true}), " +
+              "`create_card` ({deckId, front, back, source?:'manual'|'ai'|'hybrid', starred?, suspended?, position?}), `update_card` ({cardId, deckId?, front?, back?, starred?, suspended?, position?}), `delete_card` ({cardId, confirmDelete:true}), " +
+              "`create_note` ({title?, description?, body?, icon?, pinned?, deckIds?, folderIds?, tagNames?}), `update_note` ({noteId, title?, description?, body?, icon?, pinned?, deckIds?, folderIds?, tagNames?}), `delete_note` ({noteId, confirmDelete:true}), " +
+              "`update_daily_limits` ({maxReviews?, maxNew?}). " +
+              "Formato rico en `front`, `back` y `body`: string (con LaTeX $...$/$$...$$, `código`, ```lang, **negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, [[rojo|naranja|amarillo|verde|azul|violeta:texto]], [texto](url)) " +
+              "o array de bloques JSON: `{type:'paragraph'|'heading'(level:1|2|3)|'quote', text|spans, align?}`, `{type:'separator'}`, `{type:'math', latex}`, `{type:'code', language?, code}`, `{type:'callout', tone?:'azul'|'verde'|'rojo'|'amarillo'|'violeta', icon?, text|blocks}`, `{type:'link', url, title?, description?, variant?:'bookmark'|'card'}`, `{type:'bullets'|'numbered', start?, items}`, `{type:'toggle', title, blocks}`, `{type:'table', hasHeader?, rows}`. Cada `span` admite `{text, bold?, italic?, underline?, strike?, highlight?, code?, color?, link?:{href, display?:'inline'|'mention'}}`.",
           },
           dryRun: { type: "boolean", default: false },
         },
@@ -1611,7 +1696,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_batch_actions",
       description:
-        "Ejecuta hasta 50 acciones en un único commit atómico (todo o nada). Permite encadenar refId mediante $ref:<refId>.",
+        "Ejecuta hasta 50 acciones en un único commit atómico (todo o nada). Permite encadenar `refId` mediante `$ref:<refId>`. Admite LaTeX ($...$ y $$...$$, sin envolver precios como $100), `código`, bloques `code`/`callout`/`math`/`link`/`toggle`/`table` y marcas inline en `front`, `back` y `note.body` (ver `activecard_apply_action`).",
       inputSchema: {
         type: "object",
         properties: {
@@ -1619,7 +1704,11 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
             type: "array",
             minItems: 1,
             maxItems: 50,
-            items: { type: "object" },
+            items: {
+              type: "object",
+              description:
+                "Acción válida con `type` y sus campos (mismo contrato de acciones, LaTeX `$...$`/`$$...$$`, marcas inline y bloques JSON ricos de `activecard_apply_action`).",
+            },
           },
           dryRun: { type: "boolean", default: false },
         },

@@ -197,3 +197,30 @@ describe("toggleListLines", () => {
     expect(toggleListLines("- a\n- b", 0, 7)).toBe("a\nb");
   });
 });
+
+describe("código inline, bloques de código y callouts", () => {
+  test("código inline protege guiones bajos y se combina con negrita", () => {
+    expect(parseRich("Columna `precio_unitario_historico` y **`ON DELETE RESTRICT`**")).toEqual([
+      {
+        type: "p",
+        spans: [
+          { text: "Columna " },
+          { text: "precio_unitario_historico", code: true },
+          { text: " y " },
+          { text: "ON DELETE RESTRICT", bold: true, code: true },
+        ],
+      },
+    ]);
+  });
+
+  test("parsea bloques cercados Markdown existentes y extrae su texto plano", () => {
+    const md = "Antes\n```sql\nSELECT * FROM pagos;\n```\nDespués";
+    const parsed = parseRich(md);
+    expect(parsed).toEqual([
+      { type: "p", spans: [{ text: "Antes" }] },
+      { type: "codeBlock", language: "sql", code: "SELECT * FROM pagos;", spans: [] },
+      { type: "p", spans: [{ text: "Después" }] },
+    ]);
+    expect(toPlainText(md)).toBe("Antes\nSELECT * FROM pagos;\nDespués");
+  });
+});

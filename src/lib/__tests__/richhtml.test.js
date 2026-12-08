@@ -434,4 +434,24 @@ describe("vacíos e idempotencia", () => {
     expectRoundTrip(tarjeta);
     expect(roundTrip(tarjeta)).toBe(tarjeta);
   });
+
+  test("código inline, bloques de código y callouts sobreviven round-trip y anidación", () => {
+    expectRoundTrip("Usá `precio_unitario_historico` y **`ON DELETE RESTRICT`**");
+    expect(marksToHtml("`SELECT 1`")).toBe("<p><code>SELECT 1</code></p>");
+
+    const codeHtml = '<pre><code class="language-sql">SELECT *\nFROM cuotas;</code></pre>';
+    const codeMarks = htmlToMarks(codeHtml);
+    expect(marksToHtml(codeMarks)).toBe(codeHtml);
+    expect(roundTrip(codeMarks)).toBe(codeMarks);
+
+    const calloutHtml = '<aside data-type="callout" data-tone="rojo" data-icon="⚠️"><p><strong>Cuidado</strong> con <code>$100</code></p></aside>';
+    const calloutMarks = htmlToMarks(calloutHtml);
+    expect(marksToHtml(calloutMarks)).toBe(calloutHtml);
+    expect(roundTrip(calloutMarks)).toBe(calloutMarks);
+
+    const nested = `<details data-type="toggle"><summary><p>SQL</p></summary><div data-type="toggle-content">${calloutHtml}${codeHtml}</div></details>`;
+    const nestedMarks = htmlToMarks(nested);
+    expect(marksToHtml(nestedMarks)).toContain('<aside data-type="callout"');
+    expect(marksToHtml(nestedMarks)).toContain('<pre><code class="language-sql">');
+  });
 });

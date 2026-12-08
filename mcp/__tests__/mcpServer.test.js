@@ -98,7 +98,13 @@ describe("ActiveCard MCP Server", () => {
   test("protocolo JSON-RPC por stdio (ndjson y Content-Length) expone las 9 herramientas sin record_review", async () => {
     const remote = createMemoryRemote();
     const store = createActiveCardStore({ remote });
-    const server = createMcpServer({ tools: createActiveCardTools(store) });
+    const server = createMcpServer({
+      tools: createActiveCardTools(store),
+      instructions: "Soporta LaTeX $...$ y $$...$$.",
+    });
+
+    const initRes = await server.handleMessage({ jsonrpc: "2.0", id: 0, method: "initialize" });
+    expect(initRes.result.instructions).toContain("LaTeX");
 
     const listRes = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     const names = listRes.result.tools.map((t) => t.name);
@@ -114,6 +120,13 @@ describe("ActiveCard MCP Server", () => {
       "activecard_undo_action",
     ]);
     expect(names).not.toContain("activecard_record_review");
+
+    const applyTool = listRes.result.tools.find((t) => t.name === "activecard_apply_action");
+    const batchTool = listRes.result.tools.find((t) => t.name === "activecard_batch_actions");
+    expect(applyTool.description).toContain("LaTeX");
+    expect(applyTool.inputSchema.properties.action.description).toContain("$$...$$");
+    expect(batchTool.description).toContain("LaTeX");
+    expect(batchTool.inputSchema.properties.actions.items.description).toContain("LaTeX");
 
     // Prueba real sobre streams stdio con framing Content-Length y ndjson.
     const input = new PassThrough();
@@ -369,5 +382,74 @@ describe("ActiveCard MCP Server", () => {
 
     await tools.activecard_undo_action({ undoToken: delRes.undoToken });
     expect(remote.peek().document.deck_files[binFileId].name).toBe("teoria.pdf");
+  });
+
+  test("soporta bloques ricos en notas y tarjetas (math, code, callout, link) y lista/busca gym_chats", async () => {
+    const nowMs = Date.parse("2026-12-08T15:00:00.000Z");
+    const doc = emptyDocument();
+    doc.gym_chats.chat1 = {
+      title: "Duda de Matemática Financiera",
+      origin_card_id: null,
+      draft_text: "",
+      created_at: "2026-12-08T14:00:00.000Z",
+      updated_at: "2026-12-08T14:30:00.000Z",
+    };
+    doc.gym_messages.msg1 = {
+      chat_id: "chat1",
+      role: "user",
+      text: "¿Por qué la TEA es mayor que la TNAV?",
+      metadata: null,
+      created_at: "2026-12-08T14:10:00.000Z",
+    };
+
+    const remote = createMemoryRemote({ initialDoc: doc });
+    const store = createActiveCardStore({ remote, undoKey: "secret-key", now: () => nowMs });
+    const tools = Object.fromEntries(createActiveCardTools(store).map((t) => [t.name, t.handler]));
+
+    const listedChats = await tools.activecard_list_library({ entity: "gym_chats" });
+    expect(listedChats.gymChats).toHaveLength(1);
+    expect(listedChats.gymChats[0]).toMatchObject({ id: "chat1", messageCount: 1 });
+
+    const searchedChats = await tools.activecard_search({ query: "TNAV", scope: "gym_chats" });
+    expect(searchedChats.gymChats.map((c) => c.id)).toEqual(["chat1"]);
+
+    const batch = await tools.activecard_batch_actions({
+      actions: [
+        { type: "create_deck", refId: "dFin", name: "Mate Financiera" },
+        {
+          type: "create_card",
+          refId: "cFin",
+          deckId: "$ref:dFin",
+          front: [{ type: "paragraph", text: "¿Cuál es la fórmula de renta $a_{\\angl{n} i}$?" }],
+          back: [
+            { type: "math", latex: "\\boxed{a_{\\angl{n} i} = \\frac{1 - (1+i)^{-n}}{i}}" },
+            { type: "callout", tone: "rojo", text: "Vencida, no confundir con adelantada." },
+            { type: "code", language: "python", code: "va = (1 - (1 + i) ** -n) / i" },
+            { type: "link", url: "https://example.com/rentas", title: "Apunte" },
+          ],
+        },
+        {
+          type: "create_note",
+          refId: "nFin",
+          title: "Resumen Unidad 1",
+          deckIds: ["$ref:dFin"],
+          body: [
+            { type: "heading", level: 2, text: "Tasas equivalentes" },
+            { type: "math", latex: "i_e = (1 + i)^{365/m} - 1" },
+            { type: "callout", tone: "azul", text: "Usar LaTeX y no envolver $100." },
+          ],
+        },
+      ],
+    });
+
+    const cardId = batch.result.refs.cFin;
+    const noteId = batch.result.refs.nFin;
+    const savedDoc = remote.peek().document;
+    expect(savedDoc.cards[cardId].front).toContain("\\angl{n}");
+    expect(savedDoc.cards[cardId].back).toContain("\uE036");
+    expect(savedDoc.cards[cardId].back).toContain("\uE035");
+    expect(savedDoc.cards[cardId].back).toContain("\uE034");
+    expect(savedDoc.notes[noteId].body).toContain("\uE021Tasas equivalentes");
+    expect(savedDoc.notes[noteId].body).toContain("\uE036");
   });
 });

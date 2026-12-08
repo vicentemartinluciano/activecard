@@ -59,6 +59,7 @@ export function formatMcpTextResult(payload: unknown, isError = false) {
 export function createMcpServer(options: {
   tools: McpToolDefinition[];
   serverInfo?: { name: string; version: string };
+  instructions?: string;
   protocolVersion?: string;
   onError?: (error: unknown) => void;
 }) {
@@ -106,6 +107,7 @@ export function createMcpServer(options: {
             tools: {},
           },
           serverInfo,
+          ...(options.instructions ? { instructions: options.instructions } : {}),
         },
       };
     }

@@ -2,6 +2,10 @@
 // Sin dependencias nativas ni DOM: sirve para RichText (nativo y web),
 // richtext.js (protección de marcas) y editorSetup.js (Live Preview).
 
+export const KATEX_MACROS = {
+  "\\angl": "\\overline{#1}\\!\\rceil",
+};
+
 const GREEK_MAP = {
   alpha: "α",
   beta: "β",
@@ -61,6 +65,15 @@ const SYMBOL_MAP = {
   Leftrightarrow: "⇔",
   longrightarrow: "⟶",
   longleftarrow: "⟵",
+  longleftrightarrow: "⟷",
+  Longrightarrow: "⟹",
+  Longleftarrow: "⟸",
+  Longleftrightarrow: "⟺",
+  uparrow: "↑",
+  downarrow: "↓",
+  updownarrow: "↕",
+  nearrow: "↗",
+  searrow: "↘",
   // Puntos
   cdots: "⋯",
   ldots: "…",
@@ -76,10 +89,19 @@ const SYMBOL_MAP = {
   ne: "≠",
   approx: "≈",
   equiv: "≡",
+  triangleq: "≜",
+  coloneqq: "≔",
   sim: "∼",
   simeq: "≃",
   cong: "≅",
   propto: "∝",
+  ll: "≪",
+  gg: "≫",
+  therefore: "∴",
+  because: "∵",
+  mid: "∣",
+  nmid: "∤",
+  setminus: "∖",
   in: "∈",
   notin: "∉",
   ni: "∋",
@@ -125,6 +147,10 @@ const SYMBOL_MAP = {
   Re: "ℜ",
   Im: "ℑ",
   aleph: "ℵ",
+  triangle: "△",
+  square: "□",
+  dag: "†",
+  euro: "€",
   // Delimitadores
   langle: "⟨",
   rangle: "⟩",
@@ -136,6 +162,9 @@ const SYMBOL_MAP = {
   rvert: "|",
   lVert: "‖",
   rVert: "‖",
+  vert: "|",
+  Vert: "‖",
+  colon: ":",
   // Escapes literales
   "%": "%",
   $: "$",
@@ -154,6 +183,9 @@ const BLACKBOARD_MAP = {
   C: "ℂ",
   E: "𝔼",
   P: "ℙ",
+  1: "𝟙",
+  F: "𝔽",
+  I: "𝕀",
 };
 
 const BIG_OPS = {
@@ -696,6 +728,29 @@ function parseAtom(src, pos) {
     };
   }
 
+  if (name === "boxed") {
+    const arg = readArg(src, next);
+    return { node: { type: "boxed", body: arg.node }, next: arg.next };
+  }
+
+  if (name === "cancel") {
+    const arg = readArg(src, next);
+    return { node: { type: "cancel", body: arg.node }, next: arg.next };
+  }
+
+  if (name === "angl") {
+    const arg = readArg(src, next);
+    return { node: { type: "angl", body: arg.node }, next: arg.next };
+  }
+
+  if (name === "underbrace" || name === "overbrace") {
+    const arg = readArg(src, next);
+    return {
+      node: { type: "brace", pos: name === "underbrace" ? "under" : "over", body: arg.node },
+      next: arg.next,
+    };
+  }
+
   if (ACCENTS.has(name)) {
     const arg = readArg(src, next);
     return {
@@ -729,7 +784,7 @@ function parseAtom(src, pos) {
     }
   }
 
-  if (name === "mathcal" || name === "mathit") {
+  if (name === "mathcal" || name === "mathit" || name === "textit" || name === "emph") {
     const arg = readArg(src, next);
     return { node: { type: "styled", style: "italic", body: arg.node }, next: arg.next };
   }
@@ -753,7 +808,30 @@ function parseAtom(src, pos) {
   }
 
   // Ignorar comandos puramente tipográficos sin argumento o desconocidos con degradación limpia
-  if (["limits", "nolimits", "displaystyle", "textstyle", "scriptstyle", "rm", "bf", "it"].includes(name)) {
+  if (
+    [
+      "limits",
+      "nolimits",
+      "displaystyle",
+      "textstyle",
+      "scriptstyle",
+      "rm",
+      "bf",
+      "it",
+      "big",
+      "Big",
+      "bigg",
+      "Bigg",
+      "bigl",
+      "bigr",
+      "Bigl",
+      "Bigr",
+      "biggl",
+      "biggr",
+      "Biggl",
+      "Biggr",
+    ].includes(name)
+  ) {
     return { node: { type: "space", em: 0 }, next };
   }
 
