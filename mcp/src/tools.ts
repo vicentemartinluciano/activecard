@@ -1,5 +1,3 @@
-import { Buffer } from "node:buffer";
-import { randomUUID } from "node:crypto";
 import { canMoveFolder, flattenFolders, folderPath } from "../../src/lib/folderTree";
 import { compileGeneratedBack } from "../../src/lib/generatedCardFormat";
 import { buildDailyQueue, endOfDay, startOfDay } from "../../src/lib/queue";
@@ -12,6 +10,14 @@ import type { McpToolDefinition } from "./protocol";
 import type { ActiveCardStore } from "./store";
 import type { CardRow, DeckFileRow, DeckRow, FolderRow, LinkPair, NoteRow, SyncDocument } from "./types";
 
+export const ACTIVECARD_MCP_INSTRUCTIONS =
+  "ActiveCard soporta en frente/dorso de tarjetas y cuerpo de notas: " +
+  "(1) LaTeX matemático/financiero ($...$ inline y $$...$$ en bloque, ej. \\frac, \\sqrt, \\sum, \\boxed{}, \\cancel{}, \\underbrace{}, \\angl{n}; nunca envuelvas dinero como $100 en $...$); " +
+  "(2) marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[rojo|naranja|amarillo|verde|azul|violeta:texto]], [texto](url)); " +
+  "(3) bloques JSON ricos en `front`, `back` y `note.body`: paragraph, heading, quote, separator, math, code, callout, link, bullets, numbered, toggle, table y spans. " +
+  "Antes de ejecutar borrados (`delete_folder`, `delete_deck`, `delete_card`, `delete_note`, `delete_deck_file`) o reescrituras amplias —especialmente por voz desde el celular—, confirmá explícitamente con el usuario.";
+
+const textEncoder = new TextEncoder();
 const DEFAULT_MAX_REVIEWS = 40;
 const DEFAULT_MAX_NEW = 15;
 const MAX_DECK_FILES = 6;
@@ -39,18 +45,50 @@ function asLimit(value: unknown, fallback = 100, max = 500): number {
   return n;
 }
 
-function localDayKey(value: Date | string | number): string {
-  const d = value instanceof Date ? value : new Date(value);
+function dayKeyForMs(ms: number, tzOffsetMinutes?: number): string {
+  if (typeof tzOffsetMinutes === "number" && Number.isFinite(tzOffsetMinutes)) {
+    const shifted = new Date(ms + tzOffsetMinutes * 60_000);
+    const y = shifted.getUTCFullYear();
+    const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(shifted.getUTCDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+  const d = new Date(ms);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
 
-function daysAgoStart(days: number, now: Date): Date {
-  const d = startOfDay(now);
+function startOfDayMs(nowMs: number, tzOffsetMinutes?: number): number {
+  if (typeof tzOffsetMinutes === "number" && Number.isFinite(tzOffsetMinutes)) {
+    const shifted = new Date(nowMs + tzOffsetMinutes * 60_000);
+    return (
+      Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate(), 0, 0, 0, 0) -
+      tzOffsetMinutes * 60_000
+    );
+  }
+  return startOfDay(new Date(nowMs)).getTime();
+}
+
+function endOfDayMs(nowMs: number, tzOffsetMinutes?: number): number {
+  if (typeof tzOffsetMinutes === "number" && Number.isFinite(tzOffsetMinutes)) {
+    const shifted = new Date(nowMs + tzOffsetMinutes * 60_000);
+    return (
+      Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate(), 23, 59, 59, 999) -
+      tzOffsetMinutes * 60_000
+    );
+  }
+  return endOfDay(new Date(nowMs)).getTime();
+}
+
+function daysAgoStartMs(days: number, nowMs: number, tzOffsetMinutes?: number): number {
+  if (typeof tzOffsetMinutes === "number" && Number.isFinite(tzOffsetMinutes)) {
+    return startOfDayMs(nowMs, tzOffsetMinutes) - days * 86_400_000;
+  }
+  const d = startOfDay(new Date(nowMs));
   d.setDate(d.getDate() - days);
-  return d;
+  return d.getTime();
 }
 
 function readDailyLimits(doc: SyncDocument): { maxReviews: number; maxNew: number } {
@@ -350,8 +388,10 @@ function notesForFolder(doc: SyncDocument, folderId: string) {
   return { direct, fromAncestor, fromDescendants, all: [...direct, ...fromAncestor, ...fromDescendants] };
 }
 
-function computeDailyStats(doc: SyncDocument, now: Date) {
-  const startMs = startOfDay(now).getTime();
+function computeDailyStats(doc: SyncDocument, nowMs: number, tzOffsetMinutes?: number) {
+  const startMs = startOfDayMs(nowMs, tzOffsetMinutes);
+  const endMs = endOfDayMs(nowMs, tzOffsetMinutes);
+  const now = new Date(nowMs);
   const limits = readDailyLimits(doc);
 
   const logsByCardToday = new Map<string, { rating: "again" | "hard" | "good"; reviewed_at: string }[]>();
@@ -407,6 +447,7 @@ function computeDailyStats(doc: SyncDocument, now: Date) {
       now: Date;
       retryIds: string[];
       limits: { maxReviews: number; maxNew: number };
+      endOfDayMs?: number;
     }
   ) => (CardRow & { id: string })[];
   const queue = buildQueue(allCards, {
@@ -414,6 +455,7 @@ function computeDailyStats(doc: SyncDocument, now: Date) {
     now,
     retryIds,
     limits: remainingLimits,
+    endOfDayMs: endMs,
   });
 
   const done = advancedToday;
@@ -474,8 +516,8 @@ function serializeDeckFileSummary(doc: SyncDocument, id: string, file: DeckFileR
   };
 }
 
-function serializeDeck(doc: SyncDocument, id: string, deck: DeckRow, now: Date) {
-  const endMs = endOfDay(now).getTime();
+function serializeDeck(doc: SyncDocument, id: string, deck: DeckRow, nowMs: number, tzOffsetMinutes?: number) {
+  const endMs = endOfDayMs(nowMs, tzOffsetMinutes);
   const cards = Object.values(doc.cards).filter((c) => c.deck_id === id);
   const fileCount = Object.values(doc.deck_files || {}).filter((f) => f.deck_id === id).length;
   const activeCards = cards.filter((c) => !c.suspended);
@@ -567,7 +609,7 @@ function executeSingleAction(
       if (parentId !== null && !doc.folders[parentId]) {
         throw new Error(`La carpeta padre ${parentId} no existe.`);
       }
-      const id = `mcp-folder-${randomUUID()}`;
+      const id = `mcp-folder-${globalThis.crypto.randomUUID()}`;
       doc.folders[id] = { name, created_at: ctx.nowIso, parent_id: parentId };
       registerRef(id);
       return { type, entityType: "folder", id, name, parentId };
@@ -661,7 +703,7 @@ function executeSingleAction(
           ? null
           : String(rawAction.icon).trim() || null;
 
-      const id = `mcp-deck-${randomUUID()}`;
+      const id = `mcp-deck-${globalThis.crypto.randomUUID()}`;
       doc.decks[id] = {
         name,
         created_at: ctx.nowIso,
@@ -765,7 +807,7 @@ function executeSingleAction(
         position = maxPos + 1;
       }
 
-      const id = `mcp-card-${randomUUID()}`;
+      const id = `mcp-card-${globalThis.crypto.randomUUID()}`;
       const fsrs = newCardState(new Date(ctx.nowMs));
       doc.cards[id] = {
         deck_id: deckId,
@@ -879,7 +921,7 @@ function executeSingleAction(
         if (!doc.folders[fid]) throw new Error(`La carpeta ${fid} no existe.`);
       }
 
-      const id = `mcp-note-${randomUUID()}`;
+      const id = `mcp-note-${globalThis.crypto.randomUUID()}`;
       doc.notes[id] = {
         title,
         description,
@@ -1001,12 +1043,12 @@ function executeSingleAction(
         throw new Error("attach_deck_file con kind 'file' requiere base64Content no vacío.");
       }
       const sizeBytes = kind === "text"
-        ? Buffer.byteLength(textContent || "", "utf8")
+        ? textEncoder.encode(textContent || "").byteLength
         : Math.round(((base64Content || "").length * 3) / 4);
       if (sizeBytes > MAX_DECK_FILE_BYTES) {
         throw new Error(`"${name}" supera el límite de ~10 MB por archivo.`);
       }
-      const id = `mcp-file-${randomUUID()}`;
+      const id = `mcp-file-${globalThis.crypto.randomUUID()}`;
       doc.deck_files[id] = {
         deck_id: deckId,
         name,
@@ -1056,11 +1098,19 @@ function executeSingleAction(
 }
 
 export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition[] {
+  const tzOffsetMinutes = store.tzOffsetMinutes;
   return [
     {
       name: "activecard_account_status",
       description:
         "Devuelve el estado de la cuenta conectada en Supabase, revisión en nube, límites diarios y conteos de biblioteca.",
+      annotations: {
+        title: "Estado de cuenta ActiveCard",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {},
@@ -1091,6 +1141,13 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_get_overview",
       description:
         "Resumen diario del estudio: progreso del día, pendientes según prioridades y topes diarios, racha, puntaje de recuerdo a 30 días y tarjetas débiles.",
+      annotations: {
+        title: "Resumen diario de estudio",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {
@@ -1101,21 +1158,30 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       },
       handler: async (args) => {
         const ws = await store.readWorkspace();
-        const now = new Date(store.now());
+        const nowMs = store.now();
+        const now = new Date(nowMs);
         const doc = ws.document;
-        const daily = computeDailyStats(doc, now);
+        const daily = computeDailyStats(doc, nowMs, tzOffsetMinutes);
 
         const activeDayKeys = Array.from(
           new Set(
             Object.values(doc.review_logs)
-              .map((log) => (Number.isFinite(Date.parse(log.reviewed_at)) ? localDayKey(log.reviewed_at) : ""))
+              .map((log) => {
+                const ts = Date.parse(log.reviewed_at);
+                return Number.isFinite(ts) ? dayKeyForMs(ts, tzOffsetMinutes) : "";
+              })
               .filter(Boolean)
           )
         ).sort((a, b) => b.localeCompare(a));
-        const streak = countStreak(activeDayKeys, now);
+        const countStreakFn = countStreak as unknown as (
+          datesDesc: string[],
+          now?: Date,
+          todayKey?: string
+        ) => { days: number; activeToday: boolean };
+        const streak = countStreakFn(activeDayKeys, now, dayKeyForMs(nowMs, tzOffsetMinutes));
 
-        const since30Ms = daysAgoStart(30, now).getTime();
-        const since60Ms = daysAgoStart(60, now).getTime();
+        const since30Ms = daysAgoStartMs(30, nowMs, tzOffsetMinutes);
+        const since60Ms = daysAgoStartMs(60, nowMs, tzOffsetMinutes);
         const current30Logs: { rating: "again" | "hard" | "good" }[] = [];
         const prev30Logs: { rating: "again" | "hard" | "good" }[] = [];
         for (const log of Object.values(doc.review_logs)) {
@@ -1187,6 +1253,13 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_list_library",
       description:
         "Lista carpetas (jerárquicas), mazos, tarjetas, notas, archivos de mazos, chats del Gimnasio y etiquetas de la biblioteca con filtros.",
+      annotations: {
+        title: "Listar biblioteca",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {
@@ -1207,7 +1280,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       handler: async (args) => {
         const ws = await store.readWorkspace();
         const doc = ws.document;
-        const now = new Date(store.now());
+        const nowMs = store.now();
         const entity = typeof args.entity === "string" ? args.entity : "all";
         const folderFilter = asOptionalString(args.folderId)?.trim();
         const deckFilter = asOptionalString(args.deckId)?.trim();
@@ -1243,7 +1316,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
         }
 
         if (entity === "all" || entity === "decks") {
-          let decks = Object.entries(doc.decks).map(([id, deck]) => serializeDeck(doc, id, deck, now));
+          let decks = Object.entries(doc.decks).map(([id, deck]) => serializeDeck(doc, id, deck, nowMs, tzOffsetMinutes));
           if (folderFilter) decks = decks.filter((d) => d.folderId === folderFilter);
           if (tagFilter) decks = decks.filter((d) => d.tagNames.some((t) => t.toLowerCase() === tagFilter));
           out.decks = decks.sort((a, b) => a.name.localeCompare(b.name)).slice(0, limit);
@@ -1304,6 +1377,13 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_search",
       description:
         "Búsqueda normalizada (sin tildes ni mayúsculas) sobre carpetas, mazos, tarjetas (texto plano), notas, archivos adjuntos de mazos y chats del Gimnasio.",
+      annotations: {
+        title: "Buscar en biblioteca",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {
@@ -1327,7 +1407,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
 
         const ws = await store.readWorkspace();
         const doc = ws.document;
-        const now = new Date(store.now());
+        const nowMs = store.now();
         const matches = (value: string) => normalizeSearch(value).includes(q);
 
         const result: Record<string, unknown> = { query: rawQuery, revision: ws.revision };
@@ -1347,7 +1427,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
 
         if (scope === "all" || scope === "decks") {
           result.decks = Object.entries(doc.decks)
-            .map(([id, deck]) => serializeDeck(doc, id, deck, now))
+            .map(([id, deck]) => serializeDeck(doc, id, deck, nowMs, tzOffsetMinutes))
             .filter((d) => matches(d.name) || d.tagNames.some((t) => matches(t)))
             .slice(0, limit);
         }
@@ -1403,6 +1483,13 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_read_entity",
       description:
         "Lee el detalle completo de una carpeta, mazo (con notas y archivos adjuntos), tarjeta, nota, archivo de mazo o chat del Gimnasio.",
+      annotations: {
+        title: "Leer detalle de entidad",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {
@@ -1424,7 +1511,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
         }
         const ws = await store.readWorkspace();
         const doc = ws.document;
-        const now = new Date(store.now());
+        const nowMs = store.now();
 
         if (entityType === "folder") {
           const folder = doc.folders[id];
@@ -1435,7 +1522,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
             .map((f) => ({ id: f.id, name: f.name, createdAt: f.created_at }));
           const decks = Object.entries(doc.decks)
             .filter(([, d]) => d.folder_id === id)
-            .map(([did, d]) => serializeDeck(doc, did, d, now));
+            .map(([did, d]) => serializeDeck(doc, did, d, nowMs, tzOffsetMinutes));
           return {
             entityType,
             revision: ws.revision,
@@ -1476,7 +1563,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
             entityType,
             revision: ws.revision,
             deck: {
-              ...serializeDeck(doc, id, deck, now),
+              ...serializeDeck(doc, id, deck, nowMs, tzOffsetMinutes),
               folderPath: deck.folder_id
                 ? folderPath(folders, deck.folder_id).map((p) => ({ id: p.id, name: p.name }))
                 : [],
@@ -1584,6 +1671,13 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_get_review_history",
       description:
         "Consulta logs históricos de repaso filtrados por mazo, tarjeta o rango de fechas, con puntaje de recuerdo.",
+      annotations: {
+        title: "Historial de repasos",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {
@@ -1652,7 +1746,14 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_apply_action",
       description:
-        "Aplica una acción atómica validada sobre carpetas, mazos, archivos de mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Devuelve undoToken si modifica la nube. Frente (`front`), dorso (`back`) y notas (`body`) admiten LaTeX ($...$ inline y $$...$$ en bloque, ej. \\frac, \\boxed, \\cancel, \\underbrace, \\angl; nunca envolver dinero como $100), marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[color:texto]], [texto](url)) O una lista de bloques JSON ricos.",
+        "Aplica una acción atómica validada sobre carpetas, mazos, archivos de mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Devuelve undoToken si modifica la nube. Confirmar explícitamente con el usuario antes de borrar (`delete_folder`, `delete_deck`, `delete_card`, `delete_note`, `delete_deck_file`) o sobrescribir contenido extenso, especialmente por voz. Frente (`front`), dorso (`back`) y notas (`body`) admiten LaTeX ($...$ inline y $$...$$ en bloque, ej. \\frac, \\boxed, \\cancel, \\underbrace, \\angl; nunca envolver dinero como $100), marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[color:texto]], [texto](url)) O una lista de bloques JSON ricos.",
+      annotations: {
+        title: "Aplicar acción en ActiveCard",
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {
@@ -1696,7 +1797,14 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_batch_actions",
       description:
-        "Ejecuta hasta 50 acciones en un único commit atómico (todo o nada). Permite encadenar `refId` mediante `$ref:<refId>`. Admite LaTeX ($...$ y $$...$$, sin envolver precios como $100), `código`, bloques `code`/`callout`/`math`/`link`/`toggle`/`table` y marcas inline en `front`, `back` y `note.body` (ver `activecard_apply_action`).",
+        "Ejecuta hasta 50 acciones en un único commit atómico (todo o nada). Permite encadenar `refId` mediante `$ref:<refId>`. Confirmar explícitamente con el usuario antes de incluir borrados (`delete_*`) o reescrituras amplias, especialmente por voz. Admite LaTeX ($...$ y $$...$$, sin envolver precios como $100), `código`, bloques `code`/`callout`/`math`/`link`/`toggle`/`table` y marcas inline en `front`, `back` y `note.body` (ver `activecard_apply_action`).",
+      annotations: {
+        title: "Aplicar lote de acciones",
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {
@@ -1746,6 +1854,13 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_undo_action",
       description:
         "Deshace la última mutación identificada por undoToken si la nube no avanzó desde otro dispositivo.",
+      annotations: {
+        title: "Deshacer mutación",
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: "object",
         properties: {

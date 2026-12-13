@@ -36,9 +36,9 @@ export function startOfDay(date = new Date()) {
 // limits, la cola sale completa (comportamiento histórico).
 export function buildDailyQueue(
   cards,
-  { deckPriorities = {}, now = new Date(), retryIds = [], limits = null } = {}
+  { deckPriorities = {}, now = new Date(), retryIds = [], limits = null, endOfDayMs = null } = {}
 ) {
-  const limit = endOfDay(now).getTime();
+  const limit = Number.isFinite(endOfDayMs) ? endOfDayMs : endOfDay(now).getTime();
   const retry = new Set(retryIds);
 
   const priorityOf = (deckId) => {

@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "activecard-mcp",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-13",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "PUBLIC_ORIGIN": "https://activecard-mcp.martinvicentemendoza2007.workers.dev",
+    "SUPABASE_URL": "https://grhgrlaltuolzlorgaeg.supabase.co",
+    "EDGE_FUNCTION_URL": "https://grhgrlaltuolzlorgaeg.supabase.co/functions/v1/activecard-mcp"
+  }
+}

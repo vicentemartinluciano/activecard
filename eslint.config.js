@@ -8,7 +8,8 @@ module.exports = defineConfig([
   {
     // assets/editor: bundle del editor GENERADO por scripts/build-editor.mjs.
     // mcp/dist: bundle Node generado por scripts/build-mcp.mjs.
-    ignores: ["dist/*", ".desktop-preview*/**", ".web-ci/**", ".expo/*", "assets/editor/*", "mcp/dist/**"],
+    // supabase/functions: entry Deno y bundle Edge generado por scripts/build-mcp-edge.mjs.
+    ignores: ["dist/*", ".desktop-preview*/**", ".web-ci/**", ".expo/*", "assets/editor/*", "mcp/dist/**", "supabase/functions/**"],
   },
   {
     rules: {
@@ -40,10 +41,32 @@ module.exports = defineConfig([
         clearTimeout: "readonly",
         AbortController: "readonly",
         structuredClone: "readonly",
+        TextEncoder: "readonly",
+        TextDecoder: "readonly",
+        Request: "readonly",
+        Response: "readonly",
+        Headers: "readonly",
+        crypto: "readonly",
+        URLSearchParams: "readonly",
+        atob: "readonly",
+        btoa: "readonly",
       },
     },
     rules: {
       "import/no-unresolved": ["error", { ignore: ["^node:"] }],
+    },
+  },
+  {
+    files: ["mcp-gateway/**/*.js"],
+    languageOptions: {
+      globals: {
+        URL: "readonly",
+        Request: "readonly",
+        Response: "readonly",
+        Headers: "readonly",
+        fetch: "readonly",
+        console: "readonly",
+      },
     },
   },
   {

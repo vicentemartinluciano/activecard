@@ -22,8 +22,8 @@ function dateStrMinusDays(dateStr, n) {
 // orden descendente (más reciente primero) — así es como conviene traerlas
 // de SQL (`SELECT DISTINCT date(...) ... ORDER BY d DESC`).
 // now: instante actual, para saber si "hoy" está entre los días activos.
-export function countStreak(datesDesc, now = new Date()) {
-  const today = toDateStr(now);
+export function countStreak(datesDesc, now = new Date(), todayKey = null) {
+  const today = typeof todayKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(todayKey) ? todayKey : toDateStr(now);
   const set = new Set(datesDesc);
   const activeToday = set.has(today);
 

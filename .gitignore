@@ -11,6 +11,9 @@ web-build/
 .web-ci/
 expo-env.d.ts
 mcp/dist/
+supabase/functions/activecard-mcp/bundle.js
+supabase/.temp/
+.wrangler/
 
 # Native
 .kotlin/

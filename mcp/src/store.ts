@@ -1,5 +1,3 @@
-import { Buffer } from "node:buffer";
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { same, validateDocument } from "../../src/lib/syncDocument";
 import type { RemoteSessionInfo, SyncCheckpoint, SyncDocument, SyncRemoteInstance } from "./types";
 
@@ -31,7 +29,7 @@ export interface MutateStepResult<T> {
   undoSummary?: string;
 }
 
-interface UndoEntry {
+export interface UndoEntry {
   id: string;
   userId: string;
   afterRevision: number;
@@ -40,18 +38,79 @@ interface UndoEntry {
   createdAt: string;
 }
 
-const MAX_UNDO_ENTRIES = 50;
+const DEFAULT_MAX_UNDO_ENTRIES = 50;
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
-function signUndoToken(payload: { id: string; userId: string; afterRevision: number }, undoKey: string): string {
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = createHmac("sha256", undoKey).update(encoded, "utf8").digest("hex");
+function randomHex(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+  globalThis.crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function base64UrlEncodeUtf8(text: string): string {
+  const bytes = textEncoder.encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlDecodeUtf8(encoded: string): string {
+  const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  const padding = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  const binary = atob(`${normalized}${padding}`);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return textDecoder.decode(bytes);
+}
+
+async function hmacSha256Hex(keyText: string, message: string): Promise<string> {
+  const key = await globalThis.crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(keyText),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await globalThis.crypto.subtle.sign("HMAC", key, textEncoder.encode(message));
+  const bytes = new Uint8Array(sig);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function signUndoToken(
+  payload: { id: string; userId: string; afterRevision: number },
+  undoKey: string
+): Promise<string> {
+  const encoded = base64UrlEncodeUtf8(JSON.stringify(payload));
+  const sig = await hmacSha256Hex(undoKey, encoded);
   return `${encoded}.${sig}`;
 }
 
-function verifyUndoToken(
+async function verifyUndoToken(
   token: string,
   undoKey: string
-): { id: string; userId: string; afterRevision: number } | null {
+): Promise<{ id: string; userId: string; afterRevision: number } | null> {
   if (typeof token !== "string") return null;
   const dotIdx = token.indexOf(".");
   if (dotIdx <= 0 || dotIdx === token.length - 1) return null;
@@ -59,14 +118,12 @@ function verifyUndoToken(
   const sig = token.slice(dotIdx + 1);
   if (!/^[a-f0-9]{64}$/i.test(sig)) return null;
 
-  const expected = createHmac("sha256", undoKey).update(encoded, "utf8").digest("hex");
-  const sigBuf = Buffer.from(sig.toLowerCase(), "utf8");
-  const expectedBuf = Buffer.from(expected, "utf8");
-  if (sigBuf.length !== expectedBuf.length || !timingSafeEqual(sigBuf, expectedBuf)) {
+  const expected = await hmacSha256Hex(undoKey, encoded);
+  if (!constantTimeEqual(sig.toLowerCase(), expected)) {
     return null;
   }
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+    const parsed = JSON.parse(base64UrlDecodeUtf8(encoded)) as {
       id?: unknown;
       userId?: unknown;
       afterRevision?: unknown;
@@ -93,20 +150,28 @@ export function createActiveCardStore(options: {
   resolveRemote?: () => Promise<ActiveCardRemoteLike>;
   maxConflictRetries?: number;
   undoKey?: string;
+  tzOffsetMinutes?: number;
+  undoHistory?: Map<string, UndoEntry>;
+  maxUndoEntries?: number;
   now?: () => number;
 }) {
   if (!options.remote && !options.resolveRemote) {
     throw new Error("ActiveCardStore requiere remote o resolveRemote.");
   }
 
-  const undoKey = options.undoKey || randomBytes(32).toString("hex");
+  const undoKey = options.undoKey || randomHex(32);
   const maxConflictRetries = Math.max(1, options.maxConflictRetries ?? 3);
+  const tzOffsetMinutes =
+    typeof options.tzOffsetMinutes === "number" && Number.isFinite(options.tzOffsetMinutes)
+      ? options.tzOffsetMinutes
+      : undefined;
+  const maxUndoEntries = Math.max(1, options.maxUndoEntries ?? DEFAULT_MAX_UNDO_ENTRIES);
   const nowFn = options.now || (() => Date.now());
 
   let remotePromise: Promise<ActiveCardRemoteLike> | null = options.remote ? Promise.resolve(options.remote) : null;
   let lastCheckpoint: SyncCheckpoint | null = null;
   let mutationQueue: Promise<unknown> = Promise.resolve();
-  const undoHistory = new Map<string, UndoEntry>();
+  const undoHistory = options.undoHistory || new Map<string, UndoEntry>();
 
   async function ensureRemote(): Promise<ActiveCardRemoteLike> {
     if (!remotePromise) {
@@ -118,11 +183,12 @@ export function createActiveCardStore(options: {
     return remotePromise;
   }
 
-  function recordUndoEntry(entry: UndoEntry): string {
+  async function recordUndoEntry(entry: UndoEntry): Promise<string> {
     undoHistory.set(entry.id, entry);
-    if (undoHistory.size > MAX_UNDO_ENTRIES) {
+    while (undoHistory.size > maxUndoEntries) {
       const oldestKey = undoHistory.keys().next().value;
-      if (oldestKey) undoHistory.delete(oldestKey);
+      if (!oldestKey) break;
+      undoHistory.delete(oldestKey);
     }
     return signUndoToken(
       { id: entry.id, userId: entry.userId, afterRevision: entry.afterRevision },
@@ -219,8 +285,8 @@ export function createActiveCardStore(options: {
           revision: response.revision,
           document: structuredClone(nextDoc),
         };
-        const undoToken = recordUndoEntry({
-          id: randomUUID(),
+        const undoToken = await recordUndoEntry({
+          id: globalThis.crypto.randomUUID(),
           userId: session.userId,
           afterRevision: response.revision,
           beforeDocument: structuredClone(beforeDoc),
@@ -256,7 +322,7 @@ export function createActiveCardStore(options: {
 
   function undoAction(undoToken: string) {
     const task = mutationQueue.then(async () => {
-      const parsed = verifyUndoToken(undoToken, undoKey);
+      const parsed = await verifyUndoToken(undoToken, undoKey);
       if (!parsed) {
         throw new Error("El undoToken no es válido o su firma no coincide.");
       }
@@ -311,6 +377,7 @@ export function createActiveCardStore(options: {
 
   return {
     undoKey,
+    tzOffsetMinutes,
     readWorkspace,
     mutateWorkspace,
     undoAction,

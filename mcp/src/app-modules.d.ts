@@ -1,6 +1,8 @@
 declare module "../../src/lib/syncRemote" {
   export const SYNC_URL: string;
   export const PUBLIC_KEY: string;
+  export function splitText(text: string): string[];
+  export function validateManifest(manifest: unknown): { schema: 1; entries: [string, string, string[]][] };
   export interface RemoteSessionInfo {
     userId: string;
     email: string;
@@ -70,12 +72,13 @@ declare module "../../src/lib/queue" {
       now?: Date;
       retryIds?: string[];
       limits?: { maxReviews?: number; maxNew?: number } | null;
+      endOfDayMs?: number;
     }
   ): T[];
 }
 
 declare module "../../src/lib/streak" {
-  export function countStreak(datesDesc: string[], now?: Date): { days: number; activeToday: boolean };
+  export function countStreak(datesDesc: string[], now?: Date, todayKey?: string): { days: number; activeToday: boolean };
 }
 
 declare module "../../src/lib/scheduler" {

@@ -1,12 +1,46 @@
-import { Buffer } from "node:buffer";
 import type { Readable, Writable } from "node:stream";
+
+export interface McpToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
 
 export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
   handler: (args: Record<string, unknown>) => Promise<unknown> | unknown;
 }
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (!a.length) return b;
+  if (!b.length) return a;
+  const merged = new Uint8Array(a.length + b.length);
+  merged.set(a, 0);
+  merged.set(b, a.length);
+  return merged;
+}
+
+function indexOfSubarray(haystack: Uint8Array, needle: Uint8Array): number {
+  if (!needle.length) return 0;
+  outer: for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+    for (let j = 0; j < needle.length; j += 1) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+const CRLF_CRLF = textEncoder.encode("\r\n\r\n");
+const LF_LF = textEncoder.encode("\n\n");
 
 export interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -125,6 +159,7 @@ export function createMcpServer(options: {
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema,
+            ...(tool.annotations ? { annotations: tool.annotations } : {}),
           })),
         },
       };
@@ -213,7 +248,7 @@ export function createMcpServer(options: {
   function encodeResponse(payload: JsonRpcResponse | JsonRpcResponse[], mode: FrameMode): string {
     const serialized = JSON.stringify(payload);
     if (mode === "content-length") {
-      const length = Buffer.byteLength(serialized, "utf8");
+      const length = textEncoder.encode(serialized).byteLength;
       return `Content-Length: ${length}\r\n\r\n${serialized}`;
     }
     return `${serialized}\n`;
@@ -221,7 +256,7 @@ export function createMcpServer(options: {
 
   function serveStdio(streams: { input: Readable; output: Writable }): () => void {
     const { input, output } = streams;
-    let buffer = Buffer.alloc(0);
+    let buffer: Uint8Array = new Uint8Array(0);
     let queue = Promise.resolve();
     let closed = false;
 
@@ -237,19 +272,28 @@ export function createMcpServer(options: {
 
     const drain = () => {
       while (buffer.length > 0) {
-        const preview = buffer.slice(0, Math.min(buffer.length, 64)).toString("utf8");
+        const preview = textDecoder.decode(buffer.slice(0, Math.min(buffer.length, 64)));
         const headerCandidate = /^content-length:/i.test(preview.trimStart());
         if (headerCandidate) {
-          const trimLeading = buffer.length - buffer.toString("utf8").trimStart().length;
-          if (trimLeading > 0 && /^[\r\n\s]+$/.test(buffer.slice(0, trimLeading).toString("utf8"))) {
-            buffer = buffer.slice(trimLeading);
+          let trimOffset = 0;
+          while (
+            trimOffset < buffer.length &&
+            (buffer[trimOffset] === 0x20 ||
+              buffer[trimOffset] === 0x09 ||
+              buffer[trimOffset] === 0x0a ||
+              buffer[trimOffset] === 0x0d)
+          ) {
+            trimOffset += 1;
           }
-          const sepCrLf = buffer.indexOf("\r\n\r\n");
-          const sepLf = buffer.indexOf("\n\n");
+          if (trimOffset > 0) {
+            buffer = buffer.slice(trimOffset);
+          }
+          const sepCrLf = indexOfSubarray(buffer, CRLF_CRLF);
+          const sepLf = indexOfSubarray(buffer, LF_LF);
           const sepIndex = sepCrLf >= 0 && (sepLf < 0 || sepCrLf < sepLf) ? sepCrLf : sepLf;
           const sepLen = sepIndex === sepCrLf ? 4 : 2;
           if (sepIndex < 0) break;
-          const headerText = buffer.slice(0, sepIndex).toString("utf8");
+          const headerText = textDecoder.decode(buffer.slice(0, sepIndex));
           const match = /^content-length:\s*(\d+)/im.exec(headerText);
           if (!match) {
             buffer = buffer.slice(sepIndex + sepLen);
@@ -259,7 +303,7 @@ export function createMcpServer(options: {
           const bodyLength = Number.parseInt(match[1], 10);
           const totalNeeded = sepIndex + sepLen + bodyLength;
           if (buffer.length < totalNeeded) break;
-          const body = buffer.slice(sepIndex + sepLen, totalNeeded).toString("utf8");
+          const body = textDecoder.decode(buffer.slice(sepIndex + sepLen, totalNeeded));
           buffer = buffer.slice(totalNeeded);
           enqueue(body, "content-length");
           continue;
@@ -267,22 +311,22 @@ export function createMcpServer(options: {
 
         const nlIndex = buffer.indexOf(0x0a);
         if (nlIndex < 0) break;
-        const line = buffer.slice(0, nlIndex).toString("utf8").trim();
+        const line = textDecoder.decode(buffer.slice(0, nlIndex)).trim();
         buffer = buffer.slice(nlIndex + 1);
         if (!line) continue;
         enqueue(line, "ndjson");
       }
     };
 
-    const onData = (chunk: Buffer | string) => {
-      const piece = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-      buffer = Buffer.concat([buffer, piece]);
+    const onData = (chunk: Uint8Array | string) => {
+      const piece = typeof chunk === "string" ? textEncoder.encode(chunk) : new Uint8Array(chunk);
+      buffer = concatBytes(buffer, piece);
       drain();
     };
 
     const onEnd = () => {
-      const trailing = buffer.toString("utf8").trim();
-      buffer = Buffer.alloc(0);
+      const trailing = textDecoder.decode(buffer).trim();
+      buffer = new Uint8Array(0);
       if (trailing && !/^content-length:/i.test(trailing)) {
         enqueue(trailing, "ndjson");
       }
