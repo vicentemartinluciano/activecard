@@ -156,8 +156,11 @@ function createSupabaseMock({ reviewAtIso = "2026-12-12T20:00:00.000Z", dueIso =
     ],
   ]);
 
+  const mcpCache = new Map();
+  let disableCacheTable = false;
   let storageGets = 0;
   let storage429Remaining = 0;
+  let storage500Remaining = 0;
 
   const tokenToUser = (authHeader) => {
     const token = String(authHeader || "").replace(/^Bearer\s+/i, "");
@@ -206,6 +209,31 @@ function createSupabaseMock({ reviewAtIso = "2026-12-12T20:00:00.000Z", dueIso =
       );
     }
 
+    if (u.pathname === "/rest/v1/activecard_mcp_cache") {
+      if (disableCacheTable) {
+        return new Response(JSON.stringify({ message: "relation activecard_mcp_cache does not exist" }), {
+          status: 404,
+        });
+      }
+      const user = tokenToUser(init.headers?.Authorization);
+      if (!user || !user.activecardAccess) {
+        return new Response(JSON.stringify({ message: "unauthorized" }), { status: 401 });
+      }
+      if (method === "GET") {
+        const entry = mcpCache.get(user.id);
+        return new Response(JSON.stringify(entry ? [structuredClone(entry)] : []), { status: 200 });
+      }
+      if (method === "POST") {
+        const body = JSON.parse(init.body);
+        mcpCache.set(user.id, {
+          owner_id: user.id,
+          revision: body.revision,
+          document: structuredClone(body.document),
+        });
+        return new Response(null, { status: 201 });
+      }
+    }
+
     if (u.pathname.startsWith("/storage/v1/object/authenticated/activecard-private/")) {
       const user = tokenToUser(init.headers?.Authorization);
       if (!user || !user.activecardAccess) {
@@ -225,6 +253,10 @@ function createSupabaseMock({ reviewAtIso = "2026-12-12T20:00:00.000Z", dueIso =
           status: 429,
           headers: { "Retry-After": "0" },
         });
+      }
+      if (storage500Remaining > 0) {
+        storage500Remaining -= 1;
+        return new Response(JSON.stringify({ message: "internal_error" }), { status: 500 });
       }
       storageGets += 1;
       return new Response(blob, { status: 200 });
@@ -280,8 +312,15 @@ function createSupabaseMock({ reviewAtIso = "2026-12-12T20:00:00.000Z", dueIso =
   return {
     fetchImpl,
     states,
+    mcpCache,
+    setDisableCacheTable: (flag) => {
+      disableCacheTable = Boolean(flag);
+    },
     setStorage429Count: (count) => {
       storage429Remaining = count;
+    },
+    setStorage500Count: (count) => {
+      storage500Remaining = count;
     },
     getStorageGets: () => storageGets,
     resetStorageGets: () => {
@@ -688,5 +727,133 @@ describe("ActiveCard Remote MCP (Streamable HTTP + OAuth 2.1 + RLS)", () => {
     const payload = JSON.parse(body.result.content[0].text);
     expect(payload.connected).toBe(true);
     expect(payload.counts.decks).toBe(1);
+  });
+
+  test("reintenta con backoff ante HTTP 500 transitorios de Storage y deduplica lecturas concurrentes (inFlightRead)", async () => {
+    const supa = createSupabaseMock();
+    supa.setDisableCacheTable(true);
+    supa.setStorage500Count(2);
+    const handler = createMcpHttpHandler({
+      config: { url: SYNC_URL, publicKey: PUBLIC_KEY },
+      resourceMetadataUrl: RESOURCE_META_URL,
+      retryBaseDelayMs: 0,
+      fetchImpl: supa.fetchImpl,
+    });
+
+    const [r1, r2] = await Promise.all([
+      handler(
+        mcpPost("tok-a", {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "activecard_account_status", arguments: {} },
+        })
+      ),
+      handler(
+        mcpPost("tok-a", {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "activecard_list_library", arguments: { entity: "decks" } },
+        })
+      ),
+    ]);
+
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    const p1 = JSON.parse((await r1.json()).result.content[0].text);
+    const p2 = JSON.parse((await r2.json()).result.content[0].text);
+    expect(p1.counts.decks).toBe(1);
+    expect(p2.decks[0].name).toBe("Finanzas A");
+    // Dos llamadas concurrentes sobre isolate frío comparten la lectura: solo 1 descarga por entrada del manifiesto.
+    expect(supa.getStorageGets()).toBe(supa.states.get("user-a").manifest.entries.length);
+  });
+
+  test("caché persistente activecard_mcp_cache evita leer Storage en frío, hace delta sync y se actualiza al commitear", async () => {
+    const supa = createSupabaseMock();
+
+    // 1. Primer isolate frío: lee Storage y puebla activecard_mcp_cache.
+    const cold1 = createMcpHttpHandler({
+      config: { url: SYNC_URL, publicKey: PUBLIC_KEY },
+      resourceMetadataUrl: RESOURCE_META_URL,
+      retryBaseDelayMs: 0,
+      fetchImpl: supa.fetchImpl,
+    });
+    const res1 = await cold1(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "activecard_account_status", arguments: {} },
+      })
+    );
+    expect(res1.status).toBe(200);
+    expect(supa.getStorageGets()).toBeGreaterThan(0);
+    expect(supa.mcpCache.get("user-a").revision).toBe(1);
+
+    // 2. Nuevo isolate frío con misma revisión: 0 descargas de Storage (cache hit directo).
+    supa.resetStorageGets();
+    const cold2 = createMcpHttpHandler({
+      config: { url: SYNC_URL, publicKey: PUBLIC_KEY },
+      resourceMetadataUrl: RESOURCE_META_URL,
+      retryBaseDelayMs: 0,
+      fetchImpl: supa.fetchImpl,
+    });
+    const res2 = await cold2(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "activecard_list_library", arguments: { entity: "decks" } },
+      })
+    );
+    expect(res2.status).toBe(200);
+    expect(supa.getStorageGets()).toBe(0);
+    expect(JSON.parse((await res2.json()).result.content[0].text).decks[0].name).toBe("Finanzas A");
+
+    // 3. Cambio externo en la nube (avanza a revisión 2 modificando solo el mazo): delta sync descarga solo 1 blob.
+    const nextDoc = makeDoc({
+      deckName: "Finanzas A v2",
+      cardFront: "VAN",
+      reviewAtIso: "2026-12-12T20:00:00.000Z",
+      dueIso: "2026-12-13T02:00:00.000Z",
+    });
+    supa.states.set("user-a", seedUserSync(nextDoc, 2));
+    supa.resetStorageGets();
+
+    const cold3 = createMcpHttpHandler({
+      config: { url: SYNC_URL, publicKey: PUBLIC_KEY },
+      resourceMetadataUrl: RESOURCE_META_URL,
+      retryBaseDelayMs: 0,
+      fetchImpl: supa.fetchImpl,
+    });
+    const res3 = await cold3(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "activecard_list_library", arguments: { entity: "decks" } },
+      })
+    );
+    expect(res3.status).toBe(200);
+    expect(supa.getStorageGets()).toBe(1);
+    expect(JSON.parse((await res3.json()).result.content[0].text).decks[0].name).toBe("Finanzas A v2");
+    expect(supa.mcpCache.get("user-a").revision).toBe(2);
+
+    // 4. Commit desde MCP actualiza activecard_mcp_cache a revisión 3.
+    const res4 = await cold3(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "activecard_update_deck_state",
+          arguments: { deckId: "deck-1", paused: true },
+        },
+      })
+    );
+    expect(res4.status).toBe(200);
+    expect(supa.mcpCache.get("user-a").revision).toBe(3);
+    expect(supa.mcpCache.get("user-a").document.decks["deck-1"].priority).toBe(0);
   });
 });

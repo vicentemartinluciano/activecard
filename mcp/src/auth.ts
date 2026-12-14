@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
 import { createSyncRemote, PUBLIC_KEY, SYNC_URL } from "../../src/lib/syncRemote";
+import { createBearerActiveCardRemote } from "./remoteAuth";
 import type { SyncRemoteInstance } from "./types";
 
 export interface StoredMcpSession {
@@ -351,5 +352,102 @@ export async function runCliStatus(
     revision: snapshot.revision,
     counts,
     sessionPath,
+  };
+}
+
+export async function runCliWarmCache(
+  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; sessionPath?: string } = {}
+) {
+  const env = options.env || process.env;
+  const fetcher = options.fetch || globalThis.fetch;
+  const config = resolveMcpSyncConfig(env);
+  const sessionPath = resolveSessionPath(env, options.sessionPath);
+  const stored = loadStoredSession(sessionPath);
+  if (stored && stored.url !== config.url) {
+    throw new Error(
+      `La sesión guardada en ${sessionPath} pertenece a otro proyecto Supabase (${stored.url}).`
+    );
+  }
+  const envRefreshToken = env.ACTIVECARD_REFRESH_TOKEN?.trim() || "";
+  const refreshToken = envRefreshToken || stored?.refreshToken || "";
+  if (!refreshToken) {
+    throw new Error(
+      `No hay una sesión conectada para ActiveCard MCP (${sessionPath}). Ejecutá "npm run mcp:login" para iniciar sesión.`
+    );
+  }
+
+  const refreshRes = await fetcher(`${config.url}/auth/v1/token?grant_type=refresh_token`, {
+    method: "POST",
+    headers: {
+      apikey: config.publicKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const refreshData = (await refreshRes.json().catch(() => null)) as {
+    access_token?: string;
+    refresh_token?: string;
+    user?: { id?: string; email?: string; email_confirmed_at?: string | null; is_anonymous?: boolean };
+  } | null;
+
+  if (
+    !refreshRes.ok ||
+    !refreshData?.access_token ||
+    !refreshData?.refresh_token ||
+    !refreshData.user?.id ||
+    !refreshData.user.email_confirmed_at ||
+    refreshData.user.is_anonymous
+  ) {
+    throw new Error('La sesión local venció o no tiene acceso. Ejecutá "npm run mcp:login" nuevamente.');
+  }
+
+  const shouldPersist = Boolean(stored) || !envRefreshToken || Boolean(env.ACTIVECARD_SESSION_PATH?.trim());
+  if (shouldPersist) {
+    saveStoredSession(sessionPath, {
+      url: config.url,
+      userId: refreshData.user.id,
+      email: refreshData.user.email || stored?.email || "",
+      refreshToken: refreshData.refresh_token,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  const accessRes = await fetcher(`${config.url}/rest/v1/rpc/activecard_access`, {
+    method: "POST",
+    headers: {
+      apikey: config.publicKey,
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${refreshData.access_token}`,
+    },
+    body: "{}",
+  });
+  const allowed = accessRes.ok ? await accessRes.json().catch(() => null) : null;
+  if (allowed !== true) {
+    throw new Error("Esta cuenta no tiene habilitado el acceso privado a ActiveCard.");
+  }
+
+  const remote = createBearerActiveCardRemote({
+    config,
+    accessToken: refreshData.access_token,
+    userId: refreshData.user.id,
+    email: refreshData.user.email || stored?.email || "",
+    fetchImpl: fetcher,
+    concurrency: 4,
+  });
+  const snapshot = await remote.read();
+  const doc = snapshot.document;
+  const counts = {
+    folders: Object.keys(doc.folders).length,
+    decks: Object.keys(doc.decks).length,
+    cards: Object.keys(doc.cards).length,
+    notes: Object.keys(doc.notes).length,
+  };
+  process.stderr.write(
+    `Caché MCP poblada para ${refreshData.user.email || "(sin email)"} (${refreshData.user.id}).\nRevisión: ${snapshot.revision}\nBiblioteca: ${counts.folders} carpetas, ${counts.decks} mazos, ${counts.cards} tarjetas, ${counts.notes} notas\n`
+  );
+  return {
+    revision: snapshot.revision,
+    userId: refreshData.user.id,
+    counts,
   };
 }

@@ -1,5 +1,5 @@
 import process from "node:process";
-import { createAuthenticatedClient, runCliLogin, runCliLogout, runCliStatus } from "./auth";
+import { createAuthenticatedClient, runCliLogin, runCliLogout, runCliStatus, runCliWarmCache } from "./auth";
 import { createMcpServer } from "./protocol";
 import { createActiveCardStore } from "./store";
 import { ACTIVECARD_MCP_INSTRUCTIONS, createActiveCardTools } from "./tools";
@@ -24,7 +24,7 @@ function parseArgs(argv: string[]) {
       sessionPath = arg.slice("--session=".length);
       continue;
     }
-    if (!arg.startsWith("-") && command === "serve" && ["login", "logout", "status", "serve"].includes(arg)) {
+    if (!arg.startsWith("-") && command === "serve" && ["login", "logout", "status", "warm-cache", "serve"].includes(arg)) {
       command = arg;
       continue;
     }
@@ -42,8 +42,9 @@ function printUsage() {
       "Uso:",
       "  node mcp/dist/server.mjs [serve] [--session <ruta>]   Inicia el servidor MCP por stdio (default).",
       "  node mcp/dist/server.mjs login [--session <ruta>]   Inicia sesión con tu cuenta sincronizada (sin guardar contraseña).",
-      "  node mcp/dist/server.mjs status [--session <ruta>]  Verifica la sesión conectada y la revisión en Supabase.",
-      "  node mcp/dist/server.mjs logout [--session <ruta>]  Cierra sesión y borra el archivo de sesión.",
+      "  node mcp/dist/server.mjs status [--session <ruta>]     Verifica la sesión conectada y la revisión en Supabase.",
+      "  node mcp/dist/server.mjs warm-cache [--session <ruta>] Puebla la caché remota activecard_mcp_cache.",
+      "  node mcp/dist/server.mjs logout [--session <ruta>]     Cierra sesión y borra el archivo de sesión.",
       "",
       "Variables opcionales:",
       "  ACTIVECARD_SESSION_PATH   Ruta al archivo de sesión (para usar otro perfil).",
@@ -72,6 +73,10 @@ async function main() {
   }
   if (command === "status") {
     await runCliStatus({ sessionPath });
+    return;
+  }
+  if (command === "warm-cache") {
+    await runCliWarmCache({ sessionPath });
     return;
   }
 

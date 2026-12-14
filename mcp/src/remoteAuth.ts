@@ -14,7 +14,7 @@ const MAX_DOCUMENT = 256 * 1024 * 1024;
 const MAX_CACHED_BLOBS = 1500;
 const DEFAULT_READ_CONCURRENCY = 5;
 const DEFAULT_RETRY_BASE_MS = 300;
-const RETRYABLE_HTTP_STATUS = new Set([429, 502, 503, 504]);
+const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
 const LINK_TABLES = new Set(["deck_tags", "note_decks", "note_folders", "note_tags"]);
 
 const textEncoder = new TextEncoder();
@@ -34,6 +34,7 @@ export interface RemoteUserCache {
   checkpoint: SyncCheckpoint | null;
   knownBlobs: Set<string>;
   cachedBlobs: Map<string, string>;
+  inFlightRead: Promise<{ revision: number; document: SyncDocument }> | null;
 }
 
 export class RemoteAuthError extends Error {
@@ -118,6 +119,7 @@ export function createRemoteUserCache(): RemoteUserCache {
     checkpoint: null,
     knownBlobs: new Set(),
     cachedBlobs: new Map(),
+    inFlightRead: null,
   };
 }
 
@@ -478,119 +480,231 @@ export function createBearerActiveCardRemote(options: {
     }
   }
 
+  async function readPersistentCache(): Promise<{ owner: string; revision: number; document: SyncDocument } | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetcher(
+        `${config.url}/rest/v1/activecard_mcp_cache?owner_id=eq.${encodeURIComponent(userId)}&select=revision,document`,
+        {
+          method: "GET",
+          signal: controller.signal,
+          redirect: "error",
+          headers: {
+            apikey: config.publicKey,
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      );
+      if (!response.ok) return null;
+      const rows = (await response.json().catch(() => null)) as
+        | { revision?: unknown; document?: unknown }[]
+        | null;
+      if (!Array.isArray(rows) || rows.length !== 1) return null;
+      const rev = rows[0].revision;
+      if (!Number.isSafeInteger(rev) || (rev as number) < 0) return null;
+      const document = validateDocument(rows[0].document);
+      return { owner: userId, revision: rev as number, document };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function writePersistentCache(revision: number, document: SyncDocument): Promise<void> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      await fetcher(`${config.url}/rest/v1/activecard_mcp_cache?on_conflict=owner_id`, {
+        method: "POST",
+        signal: controller.signal,
+        redirect: "error",
+        headers: {
+          apikey: config.publicKey,
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates,return=minimal",
+        },
+        body: JSON.stringify({
+          owner_id: userId,
+          revision,
+          document,
+          updated_at: new Date().toISOString(),
+        }),
+      });
+    } catch {
+      // Best-effort: nunca romper lectura ni commit si la tabla de caché falla o no existe.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return {
     getSession: () => ({ userId, email }),
 
     async read(_progress = () => {}, explicitCheckpoint = null) {
-      let known: { owner: string; revision: number; document: SyncDocument } | null =
-        cache.checkpoint?.owner === userId ? cache.checkpoint : null;
-
-      if (explicitCheckpoint?.owner === userId) {
-        if (!Number.isSafeInteger(explicitCheckpoint.revision) || explicitCheckpoint.revision < 0) {
-          throw new Error("Revisión local inválida.");
-        }
-        const validated = validateDocument(explicitCheckpoint.document);
-        if (!known || explicitCheckpoint.revision >= known.revision) {
-          known = { owner: userId, revision: explicitCheckpoint.revision, document: validated };
-        }
+      if (cache.inFlightRead && !explicitCheckpoint) {
+        const res = await cache.inFlightRead;
+        confirmedBase = { owner: userId, revision: res.revision, document: res.document };
+        return res;
       }
 
-      const validateRevision = (rows: unknown): number => {
-        if (!Array.isArray(rows) || rows.length > 1) {
-          throw new Error("Respuesta de sincronización inválida.");
-        }
-        const rev = rows.length ? (rows[0] as { revision?: unknown }).revision : 0;
-        if (!Number.isSafeInteger(rev) || (rev as number) < 0) {
-          throw new Error("Revisión inválida.");
-        }
-        if (known && (rev as number) < known.revision) {
-          throw new Error("La nube perdió una versión confirmada.");
-        }
-        return rev as number;
-      };
+      const performRead = async (): Promise<{ revision: number; document: SyncDocument }> => {
+        let known: { owner: string; revision: number; document: SyncDocument } | null =
+          cache.checkpoint?.owner === userId ? cache.checkpoint : null;
 
-      if (known) {
-        const metadata = await request("/rest/v1/activecard_sync?select=revision");
-        const revision = validateRevision(metadata);
-        if (revision === known.revision) {
-          confirmedBase = { owner: userId, revision, document: known.document };
-          cache.checkpoint = { owner: userId, revision, document: known.document };
-          return { revision, document: known.document };
+        if (explicitCheckpoint?.owner === userId) {
+          if (!Number.isSafeInteger(explicitCheckpoint.revision) || explicitCheckpoint.revision < 0) {
+            throw new Error("Revisión local inválida.");
+          }
+          const validated = validateDocument(explicitCheckpoint.document);
+          if (!known || explicitCheckpoint.revision >= known.revision) {
+            known = { owner: userId, revision: explicitCheckpoint.revision, document: validated };
+          }
         }
-      }
 
-      const rows = (await request("/rest/v1/activecard_sync?select=revision,manifest")) as
-        | { revision: number; manifest: unknown }[]
-        | null;
-      const revision = validateRevision(rows);
-      if (!rows || !rows.length) {
-        const empty = emptyDocument() as SyncDocument;
-        cache.checkpoint = { owner: userId, revision: 0, document: empty };
-        confirmedBase = { owner: userId, revision: 0, document: empty };
-        return { revision: 0, document: empty };
-      }
+        const validateRevision = (rows: unknown): number => {
+          if (!Array.isArray(rows) || rows.length > 1) {
+            throw new Error("Respuesta de sincronización inválida.");
+          }
+          const rev = rows.length ? (rows[0] as { revision?: unknown }).revision : 0;
+          if (!Number.isSafeInteger(rev) || (rev as number) < 0) {
+            throw new Error("Revisión inválida.");
+          }
+          if (known && (rev as number) < known.revision) {
+            throw new Error("La nube perdió una versión confirmada.");
+          }
+          return rev as number;
+        };
 
-      const manifest = validateManifest(rows[0].manifest) as {
-        schema: 1;
-        entries: [string, string, string[]][];
-      };
-      const document = emptyDocument() as SyncDocument;
-      let total = 0;
-
-      const installRow = (table: string, id: string, row: unknown, length: number) => {
-        total += length;
-        if (total > MAX_DOCUMENT) {
-          throw new Error("El contenido excede el límite de sincronización.");
-        }
-        if (LINK_TABLES.has(table)) {
-          (document as unknown as Record<string, unknown>)[table] = row;
+        if (known) {
+          const metadata = await request("/rest/v1/activecard_sync?select=revision");
+          const revision = validateRevision(metadata);
+          if (revision === known.revision) {
+            confirmedBase = { owner: userId, revision, document: known.document };
+            cache.checkpoint = { owner: userId, revision, document: known.document };
+            return { revision, document: known.document };
+          }
         } else {
-          Object.defineProperty((document as unknown as Record<string, Record<string, unknown>>)[table], id, {
-            value: row,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-        }
-      };
-
-      const missing = new Set<number>();
-      await runPool(manifest.entries, concurrency, async ([table, id, hashes], index) => {
-        const row = known
-          ? LINK_TABLES.has(table)
-            ? (known.document as unknown as Record<string, unknown>)[table]
-            : (known.document as unknown as Record<string, Record<string, unknown>>)[table]?.[id]
-          : undefined;
-        if (row !== undefined) {
-          const text = canonical(row);
-          const parts = splitText(text);
-          if (parts.length === hashes.length) {
-            const digests = await Promise.all(parts.map(sha256Hex));
-            if (digests.every((digest, partIdx) => digest === hashes[partIdx])) {
-              hashes.forEach((digest) => cache.knownBlobs.add(digest));
-              installRow(table, id, row, text.length);
-              return;
+          const [metadata, persistentCache] = await Promise.all([
+            request("/rest/v1/activecard_sync?select=revision"),
+            readPersistentCache(),
+          ]);
+          const syncRevision = validateRevision(metadata);
+          if (syncRevision === 0) {
+            const empty = emptyDocument() as SyncDocument;
+            cache.checkpoint = { owner: userId, revision: 0, document: empty };
+            confirmedBase = { owner: userId, revision: 0, document: empty };
+            return { revision: 0, document: empty };
+          }
+          if (persistentCache) {
+            if (persistentCache.revision === syncRevision) {
+              cache.checkpoint = {
+                owner: userId,
+                revision: syncRevision,
+                document: persistentCache.document,
+              };
+              confirmedBase = {
+                owner: userId,
+                revision: syncRevision,
+                document: persistentCache.document,
+              };
+              return { revision: syncRevision, document: persistentCache.document };
+            }
+            if (persistentCache.revision < syncRevision) {
+              known = persistentCache;
             }
           }
         }
-        missing.add(index);
-      });
 
-      const changedRows = manifest.entries.filter((_, index) => missing.has(index));
-      if (changedRows.length) {
-        await runPool(changedRows, concurrency, async ([table, id, hashes]) => {
-          let serialized = "";
-          for (const part of hashes) {
-            serialized += await getBlob(part);
+        const rows = (await request("/rest/v1/activecard_sync?select=revision,manifest")) as
+          | { revision: number; manifest: unknown }[]
+          | null;
+        const revision = validateRevision(rows);
+        if (!rows || !rows.length) {
+          const empty = emptyDocument() as SyncDocument;
+          cache.checkpoint = { owner: userId, revision: 0, document: empty };
+          confirmedBase = { owner: userId, revision: 0, document: empty };
+          return { revision: 0, document: empty };
+        }
+
+        const manifest = validateManifest(rows[0].manifest) as {
+          schema: 1;
+          entries: [string, string, string[]][];
+        };
+        const document = emptyDocument() as SyncDocument;
+        let total = 0;
+
+        const installRow = (table: string, id: string, row: unknown, length: number) => {
+          total += length;
+          if (total > MAX_DOCUMENT) {
+            throw new Error("El contenido excede el límite de sincronización.");
           }
-          installRow(table, id, JSON.parse(serialized), serialized.length);
-        });
-      }
+          if (LINK_TABLES.has(table)) {
+            (document as unknown as Record<string, unknown>)[table] = row;
+          } else {
+            Object.defineProperty((document as unknown as Record<string, Record<string, unknown>>)[table], id, {
+              value: row,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
+          }
+        };
 
-      const validatedDoc = validateDocument(document);
-      cache.checkpoint = { owner: userId, revision, document: validatedDoc };
-      confirmedBase = { owner: userId, revision, document: validatedDoc };
-      return { revision, document: validatedDoc };
+        const missing = new Set<number>();
+        await runPool(manifest.entries, concurrency, async ([table, id, hashes], index) => {
+          const row = known
+            ? LINK_TABLES.has(table)
+              ? (known.document as unknown as Record<string, unknown>)[table]
+              : (known.document as unknown as Record<string, Record<string, unknown>>)[table]?.[id]
+            : undefined;
+          if (row !== undefined) {
+            const text = canonical(row);
+            const parts = splitText(text);
+            if (parts.length === hashes.length) {
+              const digests = await Promise.all(parts.map(sha256Hex));
+              if (digests.every((digest, partIdx) => digest === hashes[partIdx])) {
+                hashes.forEach((digest) => cache.knownBlobs.add(digest));
+                installRow(table, id, row, text.length);
+                return;
+              }
+            }
+          }
+          missing.add(index);
+        });
+
+        const changedRows = manifest.entries.filter((_, index) => missing.has(index));
+        if (changedRows.length) {
+          await runPool(changedRows, concurrency, async ([table, id, hashes]) => {
+            let serialized = "";
+            for (const part of hashes) {
+              serialized += await getBlob(part);
+            }
+            installRow(table, id, JSON.parse(serialized), serialized.length);
+          });
+        }
+
+        const validatedDoc = validateDocument(document);
+        cache.checkpoint = { owner: userId, revision, document: validatedDoc };
+        confirmedBase = { owner: userId, revision, document: validatedDoc };
+        await writePersistentCache(revision, validatedDoc);
+        return { revision, document: validatedDoc };
+      };
+
+      if (explicitCheckpoint) {
+        return await performRead();
+      }
+      const pending = performRead();
+      cache.inFlightRead = pending;
+      try {
+        return await pending;
+      } finally {
+        if (cache.inFlightRead === pending) {
+          cache.inFlightRead = null;
+        }
+      }
     },
 
     async commit(document: SyncDocument, revision: number) {
@@ -661,6 +775,7 @@ export function createBearerActiveCardRemote(options: {
         const nextRev = result.revision as number;
         cache.checkpoint = { owner: userId, revision: nextRev, document: validatedDoc };
         confirmedBase = { owner: userId, revision: nextRev, document: validatedDoc };
+        await writePersistentCache(nextRev, validatedDoc);
       }
 
       return { ok: result.ok, revision: result.revision as number };
