@@ -9,7 +9,7 @@ import {
   verifyBearerUser,
 } from "./remoteAuth";
 import { type UndoEntry, createActiveCardStore } from "./store";
-import { ACTIVECARD_MCP_INSTRUCTIONS, createActiveCardTools } from "./tools";
+import { ACTIVECARD_MCP_INSTRUCTIONS, MCP_TOOL_COUNT, createActiveCardTools } from "./tools";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_WARM_USERS = 8;
@@ -119,6 +119,7 @@ export interface McpHttpHandlerOptions {
   undoSecret?: string;
   defaultTzOffsetMinutes?: number;
   readConcurrency?: number;
+  retryBaseDelayMs?: number;
   fetchImpl?: typeof fetch;
   now?: () => number;
   onLog?: (entry: { event: string; method: string; path: string; status: number; durationMs: number }) => void;
@@ -133,6 +134,7 @@ export function createMcpHttpHandler(options: McpHttpHandlerOptions) {
     undoSecret,
     defaultTzOffsetMinutes = -180,
     readConcurrency,
+    retryBaseDelayMs,
     fetchImpl,
     now = () => Date.now(),
     onLog,
@@ -179,7 +181,7 @@ export function createMcpHttpHandler(options: McpHttpHandlerOptions) {
               ok: true,
               service: "activecard-mcp-edge",
               protocolVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
-              tools: 9,
+              tools: MCP_TOOL_COUNT,
               authMode: "supabase-oauth-2.1-rls",
               allowlistActive: Boolean(allowedUserIds && allowedUserIds.size > 0),
               undoPersistence: hasPersistentUndoSecret ? "secret" : "ephemeral",
@@ -292,6 +294,7 @@ export function createMcpHttpHandler(options: McpHttpHandlerOptions) {
       email: user.email,
       fetchImpl,
       concurrency: readConcurrency,
+      retryBaseDelayMs,
       userCache,
     });
     const store = createActiveCardStore({

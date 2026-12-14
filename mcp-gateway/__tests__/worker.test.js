@@ -15,7 +15,7 @@ describe("ActiveCard MCP Cloudflare Worker Gateway", () => {
       log: (entry) => logs.push(entry),
       fetchImpl: async (url) => {
         if (url === `${edgeFunctionUrl}/health`) {
-          return new Response(JSON.stringify({ ok: true, tools: 9 }), { status: 200 });
+          return new Response(JSON.stringify({ ok: true, tools: 13 }), { status: 200 });
         }
         throw new Error(`Unexpected fetch: ${url}`);
       },
@@ -45,7 +45,7 @@ describe("ActiveCard MCP Cloudflare Worker Gateway", () => {
     expect(health.status).toBe(200);
     const healthJson = await health.json();
     expect(healthJson.ok).toBe(true);
-    expect(healthJson.upstream.tools).toBe(9);
+    expect(healthJson.upstream.tools).toBe(13);
 
     const opt = await handler(new Request(`${publicOrigin}/mcp`, { method: "OPTIONS" }));
     expect(opt.status).toBe(204);

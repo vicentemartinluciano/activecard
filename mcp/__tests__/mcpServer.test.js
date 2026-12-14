@@ -95,7 +95,7 @@ describe("ActiveCard MCP Server", () => {
     }
   });
 
-  test("protocolo JSON-RPC por stdio (ndjson y Content-Length) expone las 9 herramientas sin record_review", async () => {
+  test("protocolo JSON-RPC por stdio (ndjson y Content-Length) expone las 13 herramientas sin record_review", async () => {
     const remote = createMemoryRemote();
     const store = createActiveCardStore({ remote });
     const server = createMcpServer({
@@ -118,12 +118,24 @@ describe("ActiveCard MCP Server", () => {
       "activecard_apply_action",
       "activecard_batch_actions",
       "activecard_undo_action",
+      "activecard_create_card",
+      "activecard_update_card",
+      "activecard_upsert_note",
+      "activecard_update_deck_state",
     ]);
     expect(names).not.toContain("activecard_record_review");
 
+    for (const toolDef of listRes.result.tools) {
+      expect(toolDef.annotations).toBeDefined();
+      expect(toolDef.annotations.destructiveHint).toBe(false);
+    }
+
     const applyTool = listRes.result.tools.find((t) => t.name === "activecard_apply_action");
     const batchTool = listRes.result.tools.find((t) => t.name === "activecard_batch_actions");
+    expect(applyTool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(batchTool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(applyTool.description).toContain("LaTeX");
+    expect(applyTool.inputSchema.properties.action.properties.type.enum).toContain("create_card");
     expect(applyTool.inputSchema.properties.action.description).toContain("$$...$$");
     expect(batchTool.description).toContain("LaTeX");
     expect(batchTool.inputSchema.properties.actions.items.description).toContain("LaTeX");
@@ -451,5 +463,86 @@ describe("ActiveCard MCP Server", () => {
     expect(savedDoc.cards[cardId].back).toContain("\uE034");
     expect(savedDoc.notes[noteId].body).toContain("\uE021Tasas equivalentes");
     expect(savedDoc.notes[noteId].body).toContain("\uE036");
+  });
+
+  test("normaliza alias comunes, entrega errores orientativos y ejecuta las 4 tools dedicadas", async () => {
+    const nowMs = Date.parse("2026-12-14T15:00:00.000Z");
+    const doc = emptyDocument();
+    doc.folders.f1 = { name: "Facultad", created_at: "2026-12-01T10:00:00Z", parent_id: null };
+    doc.decks.d1 = { name: "Finanzas", created_at: "2026-12-01T10:00:00Z", priority: 100, icon: null, folder_id: "f1" };
+    const remote = createMemoryRemote({ initialDoc: doc });
+    const store = createActiveCardStore({ remote, undoKey: "alias-secret", now: () => nowMs });
+    const tools = Object.fromEntries(createActiveCardTools(store).map((t) => [t.name, t.handler]));
+
+    // 1. Alias de type + campos en español/inglés para tarjetas
+    const createdCard = await tools.activecard_apply_action({
+      action: { type: "create_card", deck_id: "d1", pregunta: "¿Qué es TIR?", respuesta: "Tasa interna de retorno", favorite: true },
+    });
+    const cardId = createdCard.result.id;
+    expect(remote.peek().document.cards[cardId].starred).toBe(1);
+
+    await tools.activecard_apply_action({
+      action: { type: "edit_card", card_id: cardId, back: "TIR **actualizada**", paused: true },
+    });
+    expect(remote.peek().document.cards[cardId].suspended).toBe(1);
+
+    // 2. Estilo REANCLA payload + target_id + alias de nota y deck
+    const noteRes = await tools.activecard_apply_action({
+      action: { type: "create_note", deck_id: "d1", titulo: "Apunte", contenido: "Texto inicial", tags: ["Parcial"] },
+    });
+    const noteId = noteRes.result.id;
+    await tools.activecard_apply_action({
+      action: { type: "edit_note", target_id: noteId, payload: { descripcion: "Resumen breve", fijada: true } },
+    });
+    expect(remote.peek().document.notes[noteId].pinned).toBe(1);
+    expect(remote.peek().document.notes[noteId].description).toBe("Resumen breve");
+
+    // 3. Pause/resume deck, attach_deck_file sin kind y set_daily_limits
+    await tools.activecard_apply_action({ action: { type: "pause_deck", deck_id: "d1" } });
+    expect(remote.peek().document.decks.d1.priority).toBe(0);
+    await tools.activecard_apply_action({ action: { type: "resume_deck", id: "d1" } });
+    expect(remote.peek().document.decks.d1.priority).toBe(100);
+
+    const fileRes = await tools.activecard_apply_action({
+      action: { type: "attach_deck_file", deck_id: "d1", filename: "guia.txt", content: "Contenido base" },
+    });
+    expect(fileRes.result.kind).toBe("text");
+
+    await tools.activecard_apply_action({
+      action: { type: "set_daily_limits", max_reviews: 50, max_new: 15 },
+    });
+    expect(remote.peek().document.study_preferences.dailyLimits).toEqual({ max_reviews: 50, max_new: 15 });
+
+    // 4. Rechazo estricto de FSRS y confirmación de borrado + mensaje orientativo
+    await expect(
+      tools.activecard_apply_action({ action: { type: "update_card", cardId, rating: "good" } })
+    ).rejects.toThrow(/FSRS/i);
+
+    await expect(
+      tools.activecard_apply_action({ action: { type: "create_card", deckId: "d1", front: "Solo frente" } })
+    ).rejects.toThrow(/Esquema esperado:/i);
+
+    await expect(
+      tools.activecard_apply_action({ action: { type: "delete_deck", deckId: "d1", confirmName: "otro" } })
+    ).rejects.toThrow(/confirmName debe coincidir.*Esquema esperado:/i);
+
+    // 5. Las 4 tools dedicadas
+    const c2 = await tools.activecard_create_card({ deckId: "d1", front: "F2", back: "B2" });
+    expect(c2.changed).toBe(true);
+    expect(typeof c2.undoToken).toBe("string");
+
+    const c2Upd = await tools.activecard_update_card({ cardId: c2.result.id, starred: true, suspended: false });
+    expect(c2Upd.changed).toBe(true);
+    expect(remote.peek().document.cards[c2.result.id].starred).toBe(1);
+
+    const nCreate = await tools.activecard_upsert_note({ title: "Nota dedicada", body: "Cuerpo **rico**", deckIds: ["d1"] });
+    const nUpd = await tools.activecard_upsert_note({ noteId: nCreate.result.id, pinned: true });
+    expect(nUpd.result.type).toBe("update_note");
+    expect(remote.peek().document.notes[nCreate.result.id].pinned).toBe(1);
+
+    const dPaused = await tools.activecard_update_deck_state({ deckId: "d1", paused: true, folderId: null });
+    expect(dPaused.changed).toBe(true);
+    expect(remote.peek().document.decks.d1.priority).toBe(0);
+    expect(remote.peek().document.decks.d1.folder_id).toBeNull();
   });
 });

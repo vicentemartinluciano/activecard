@@ -44,7 +44,7 @@ El servidor envía `instructions` durante `initialize` y detalla en `tools/list`
 - **Marcas inline:** `**negrita**`, `*cursiva*`, `__subrayado__`, `==resaltado==`, `~~tachado~~`, `` `código` ``, `[[color:texto]]` (`rojo`, `naranja`, `amarillo`, `verde`, `azul`, `violeta`) y `[texto](url)`.
 - **Bloques JSON ricos (`front`, `back` y `note.body`):** `paragraph`, `heading`, `quote`, `separator`, `math`, `code` (o fences Markdown ```` ```lang ````), `callout`, `link`, `bullets`, `numbered`, `toggle`, `table` y `spans`.
 
-## Herramientas expuestas (9)
+## Herramientas expuestas (13)
 
 1. `activecard_account_status`: cuenta conectada, revisión actual, límites diarios y conteos generales (incluye `deckFiles`).
 2. `activecard_get_overview`: progreso diario según prioridades y topes, racha, puntaje de recuerdo a 30 días y tarjetas con más fallos.
@@ -52,13 +52,17 @@ El servidor envía `instructions` durante `initialize` y detalla en `tools/list`
 4. `activecard_search`: búsqueda normalizada sin tildes ni mayúsculas por texto plano en carpetas, mazos, tarjetas, notas, archivos de mazos y chats del Gimnasio.
 5. `activecard_read_entity`: detalle completo de carpeta, mazo (con notas y archivos adjuntos), archivo de mazo, tarjeta, nota o chat del Gimnasio.
 6. `activecard_get_review_history`: historial de repasos filtrado por mazo, tarjeta o fechas y su puntaje de recuerdo.
-7. `activecard_apply_action`: mutación atómica validada (`create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `create_deck`, `update_deck`, `delete_deck`, `attach_deck_file`, `delete_deck_file`, `create_card`, `update_card`, `delete_card`, `create_note`, `update_note`, `delete_note`, `update_daily_limits`).
+7. `activecard_apply_action`: mutación atómica validada con normalización de alias comunes (inglés/español y formato `{type, target_id, payload}`), esquemas detallados y errores orientativos (`create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `create_deck`, `update_deck`, `delete_deck`, `attach_deck_file`, `delete_deck_file`, `create_card`, `update_card`, `delete_card`, `create_note`, `update_note`, `delete_note`, `update_daily_limits`).
 8. `activecard_batch_actions`: hasta 50 acciones en un solo commit atómico con soporte de referencias encadenadas `$ref:<refId>`.
 9. `activecard_undo_action`: revierte la mutación asociada al `undoToken` siempre que la revisión remota no haya avanzado desde otro dispositivo.
+10. `activecard_create_card`: herramienta tipada para crear una tarjeta nueva (`deckId`, `front`, `back`, `source`, `starred`, `suspended`, `position`).
+11. `activecard_update_card`: herramienta tipada para editar, mover, destacar o suspender/reactivar una tarjeta (`cardId`, `deckId?`, `front?`, `back?`, `starred?`, `suspended?`, `position?`) sin alterar su estado FSRS.
+12. `activecard_upsert_note`: herramienta tipada para crear (`noteId` omitido) o actualizar (`noteId` provisto) una nota con vínculos a mazos, carpetas y etiquetas.
+13. `activecard_update_deck_state`: herramienta tipada para pausar/reanudar (`paused`), ajustar prioridad (`priority`), renombrar, mover (`folderId`) o etiquetar un mazo.
 
 ## MCP Remoto (Streamable HTTP + OAuth 2.1 + RLS)
 
-Para clientes web/móviles como **Gemini** (conector MCP personalizado por HTTPS), ActiveCard expone exactamente las mismas 9 herramientas y validaciones mediante transporte **Streamable HTTP** protegido con **Supabase Auth OAuth 2.1** y **Postgres RLS**.
+Para clientes web/móviles como **Gemini** (conector MCP personalizado por HTTPS), ActiveCard expone exactamente las mismas 13 herramientas y validaciones mediante transporte **Streamable HTTP** protegido con **Supabase Auth OAuth 2.1** y **Postgres RLS** (todas las herramientas de escritura declaran `readOnlyHint: false` y `destructiveHint: false`, reservando los borrados destructivos a confirmación explícita en parámetros).
 
 ### Arquitectura en 3 piezas (USD 0/mes)
 
@@ -70,7 +74,7 @@ Para clientes web/móviles como **Gemini** (conector MCP personalizado por HTTPS
    - Compilada con `npm run mcp:build:edge` (`mcp/src/edgeEntry.ts` → `supabase/functions/activecard-mcp/bundle.js`) reutilizando `mcp/src/tools.ts`, `mcp/src/protocol.ts` y `src/lib/*`.
    - Desplegada con `--no-verify-jwt` para soportar tokens `ES256` de OAuth 2.1 y devolver `401 WWW-Authenticate` estándar.
    - Valida cada Bearer token contra `/auth/v1/user` (usuario autenticado, no anónimo, email confirmado; soporte opcional de `MCP_ALLOWED_USER_IDS`) y `/rest/v1/rpc/activecard_access`, leyendo y escribiendo `activecard_sync`, `activecard-private` y `activecard_commit` exclusivamente bajo el token del usuario y RLS (`auth.uid()`).
-   - Mantiene caché cálida por `userId` dentro del isolate (verificando `revision` y SHA-256 de blobs con concurrencia 16 en frío), firma `undoToken` por usuario con `ACTIVECARD_MCP_UNDO_SECRET` (HMAC-SHA256 Web Crypto) y calcula fechas lógicas con `MCP_DEFAULT_TZ_OFFSET_MINUTES` (`-180` ARG por defecto, o header `X-ActiveCard-Timezone-Offset`).
+   - Mantiene caché cálida por `userId` dentro del isolate (verificando `revision` y SHA-256 de blobs con concurrencia 5, cooldown compartido y reintentos con backoff ante HTTP 429/5xx en frío), firma `undoToken` por usuario con `ACTIVECARD_MCP_UNDO_SECRET` (HMAC-SHA256 Web Crypto) y calcula fechas lógicas con `MCP_DEFAULT_TZ_OFFSET_MINUTES` (`-180` ARG por defecto, o header `X-ActiveCard-Timezone-Offset`).
 3. **Pantalla de consentimiento OAuth 2.1 compartida** → `https://reancla.pages.dev/oauth/consent/`
    - Reutiliza el consentimiento ya activo en el proyecto Supabase compartido (`grhgrlaltuolzlorgaeg.supabase.co`) sin tocar GitHub Pages ni modificar `Site URL` / `Authorization Path` en Supabase Dashboard.
 

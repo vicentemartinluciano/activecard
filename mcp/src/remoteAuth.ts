@@ -12,7 +12,9 @@ const BUCKET = "activecard-private";
 const CHUNK = 256 * 1024;
 const MAX_DOCUMENT = 256 * 1024 * 1024;
 const MAX_CACHED_BLOBS = 1500;
-const DEFAULT_READ_CONCURRENCY = 16;
+const DEFAULT_READ_CONCURRENCY = 5;
+const DEFAULT_RETRY_BASE_MS = 300;
+const RETRYABLE_HTTP_STATUS = new Set([429, 502, 503, 504]);
 const LINK_TABLES = new Set(["deck_tags", "note_decks", "note_folders", "note_tags"]);
 
 const textEncoder = new TextEncoder();
@@ -239,6 +241,23 @@ async function runPool<T>(items: T[], concurrency: number, task: (item: T, index
   if (failure) throw failure;
 }
 
+function parseRetryDelayMs(
+  status: number,
+  retryAfterHeader: string | null,
+  attempt: number,
+  baseMs: number
+): number {
+  const numeric = retryAfterHeader ? Number(retryAfterHeader.trim()) : NaN;
+  if (Number.isFinite(numeric) && numeric >= 0) {
+    return Math.min(4000, Math.max(200, Math.round(numeric * 1000)));
+  }
+  const jitter = Math.floor(Math.random() * 150);
+  if (status === 429) {
+    return Math.min(4000, Math.max(900, baseMs * Math.pow(2, attempt + 1)) + jitter);
+  }
+  return Math.min(4000, baseMs * Math.pow(2, attempt) + jitter);
+}
+
 export function createBearerActiveCardRemote(options: {
   config: RemoteSyncConfig;
   accessToken: string;
@@ -246,11 +265,13 @@ export function createBearerActiveCardRemote(options: {
   email: string;
   fetchImpl?: typeof fetch;
   concurrency?: number;
+  retryBaseDelayMs?: number;
   userCache?: RemoteUserCache;
 }): ActiveCardRemoteLike {
   const { config, accessToken, userId, email } = options;
   const fetcher = options.fetchImpl || fetch;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_READ_CONCURRENCY);
+  const retryBaseDelayMs = Math.max(0, options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_MS);
   const cache = options.userCache || createRemoteUserCache();
 
   if (cache.checkpoint && cache.checkpoint.owner !== userId) {
@@ -266,6 +287,21 @@ export function createBearerActiveCardRemote(options: {
 
   const downloads = new Map<string, Promise<string>>();
   const uploads = new Map<string, Promise<void>>();
+  let cooldownUntilMs = 0;
+
+  const waitForCooldown = async () => {
+    if (retryBaseDelayMs <= 0) return;
+    const remaining = cooldownUntilMs - Date.now();
+    if (remaining > 0) {
+      await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
+  };
+
+  const bumpCooldown = (delayMs: number) => {
+    if (delayMs <= 0 || retryBaseDelayMs <= 0) return;
+    const target = Date.now() + delayMs;
+    if (target > cooldownUntilMs) cooldownUntilMs = target;
+  };
 
   function rememberBlob(id: string, text: string) {
     cache.knownBlobs.add(id);
@@ -282,8 +318,10 @@ export function createBearerActiveCardRemote(options: {
     opts: { body?: unknown; method?: string; text?: boolean; existing?: boolean } = {}
   ) {
     const { body, method = "GET", text = false, existing = false } = opts;
-    const maxAttempts = method === "GET" ? 2 : 1;
+    const isIdempotentStoragePost = method === "POST" && path.startsWith(`/storage/v1/object/${BUCKET}/`);
+    const maxAttempts = method === "GET" ? 6 : isIdempotentStoragePost ? 4 : 1;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      await waitForCooldown();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 20_000);
       try {
@@ -320,6 +358,26 @@ export function createBearerActiveCardRemote(options: {
         }
 
         if (!response.ok) {
+          if (RETRYABLE_HTTP_STATUS.has(response.status) && attempt + 1 < maxAttempts) {
+            const delayMs =
+              retryBaseDelayMs === 0
+                ? 0
+                : parseRetryDelayMs(
+                    response.status,
+                    response.headers?.get?.("Retry-After") ?? null,
+                    attempt,
+                    retryBaseDelayMs
+                  );
+            bumpCooldown(delayMs);
+            await waitForCooldown();
+            continue;
+          }
+          if (response.status === 429) {
+            throw Object.assign(
+              new Error("Supabase Storage limitó temporalmente las lecturas (HTTP 429). Reintentá en unos segundos."),
+              { status: 429, retryable: true }
+            );
+          }
           if (response.status === 404) {
             throw Object.assign(new Error("Falta habilitar la sincronización de ActiveCard en Supabase."), {
               status: 404,
@@ -352,7 +410,10 @@ export function createBearerActiveCardRemote(options: {
         return text ? await response.text() : await response.json();
       } catch (error) {
         if (error instanceof TypeError && attempt + 1 < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 300));
+          const delayMs = retryBaseDelayMs === 0 ? 0 : Math.min(2000, retryBaseDelayMs * (attempt + 1));
+          if (delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+          }
           continue;
         }
         if (error instanceof TypeError || (error as Error)?.name === "AbortError") {

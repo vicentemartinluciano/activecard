@@ -157,6 +157,7 @@ function createSupabaseMock({ reviewAtIso = "2026-12-12T20:00:00.000Z", dueIso =
   ]);
 
   let storageGets = 0;
+  let storage429Remaining = 0;
 
   const tokenToUser = (authHeader) => {
     const token = String(authHeader || "").replace(/^Bearer\s+/i, "");
@@ -218,6 +219,13 @@ function createSupabaseMock({ reviewAtIso = "2026-12-12T20:00:00.000Z", dueIso =
       const state = states.get(user.id);
       const blob = state?.blobs.get(hash);
       if (blob === undefined) return new Response(JSON.stringify({ message: "not_found" }), { status: 404 });
+      if (storage429Remaining > 0) {
+        storage429Remaining -= 1;
+        return new Response(JSON.stringify({ message: "rate_limited" }), {
+          status: 429,
+          headers: { "Retry-After": "0" },
+        });
+      }
       storageGets += 1;
       return new Response(blob, { status: 200 });
     }
@@ -272,6 +280,9 @@ function createSupabaseMock({ reviewAtIso = "2026-12-12T20:00:00.000Z", dueIso =
   return {
     fetchImpl,
     states,
+    setStorage429Count: (count) => {
+      storage429Remaining = count;
+    },
     getStorageGets: () => storageGets,
     resetStorageGets: () => {
       storageGets = 0;
@@ -374,7 +385,7 @@ describe("ActiveCard Remote MCP (Streamable HTTP + OAuth 2.1 + RLS)", () => {
     expect(await health.json()).toMatchObject({
       ok: true,
       service: "activecard-mcp-edge",
-      tools: 9,
+      tools: 13,
       undoPersistence: "secret",
       defaultTzOffsetMinutes: -180,
     });
@@ -412,7 +423,7 @@ describe("ActiveCard Remote MCP (Streamable HTTP + OAuth 2.1 + RLS)", () => {
 
     const list = await handler(mcpPost("tok-a", { jsonrpc: "2.0", id: 2, method: "tools/list" }));
     const listBody = await list.json();
-    expect(listBody.result.tools).toHaveLength(9);
+    expect(listBody.result.tools).toHaveLength(13);
     const byName = Object.fromEntries(listBody.result.tools.map((t) => [t.name, t]));
     expect(byName.activecard_get_overview.annotations).toMatchObject({
       readOnlyHint: true,
@@ -421,12 +432,12 @@ describe("ActiveCard Remote MCP (Streamable HTTP + OAuth 2.1 + RLS)", () => {
     });
     expect(byName.activecard_apply_action.annotations).toMatchObject({
       readOnlyHint: false,
-      destructiveHint: true,
+      destructiveHint: false,
       idempotentHint: false,
     });
     expect(byName.activecard_batch_actions.annotations).toMatchObject({
       readOnlyHint: false,
-      destructiveHint: true,
+      destructiveHint: false,
       idempotentHint: false,
     });
     expect(byName.activecard_undo_action.annotations).toMatchObject({
@@ -434,6 +445,80 @@ describe("ActiveCard Remote MCP (Streamable HTTP + OAuth 2.1 + RLS)", () => {
       destructiveHint: false,
       idempotentHint: false,
     });
+    expect(byName.activecard_create_card.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+    });
+    expect(byName.activecard_update_card.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    expect(byName.activecard_upsert_note.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+    });
+    expect(byName.activecard_update_deck_state.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+
+    // Ejecución remota HTTP de las 4 herramientas dedicadas
+    const cRes = await handler(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "activecard_create_card",
+          arguments: { deckId: "deck-1", front: "Frente HTTP", back: "Dorso HTTP" },
+        },
+      })
+    );
+    const cPayload = JSON.parse((await cRes.json()).result.content[0].text);
+    expect(cPayload.changed).toBe(true);
+
+    const uRes = await handler(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "activecard_update_card",
+          arguments: { cardId: cPayload.result.id, starred: true },
+        },
+      })
+    );
+    expect(JSON.parse((await uRes.json()).result.content[0].text).changed).toBe(true);
+
+    const nRes = await handler(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: {
+          name: "activecard_upsert_note",
+          arguments: { title: "Nota HTTP", body: "Contenido", deckIds: ["deck-1"] },
+        },
+      })
+    );
+    expect(JSON.parse((await nRes.json()).result.content[0].text).changed).toBe(true);
+
+    const dRes = await handler(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "activecard_update_deck_state",
+          arguments: { deckId: "deck-1", paused: true },
+        },
+      })
+    );
+    expect(JSON.parse((await dRes.json()).result.content[0].text).changed).toBe(true);
 
     const edgeDefault = createEdgeHandler({ ACTIVECARD_MCP_UNDO_SECRET: "secret-0123456789abcdef" });
     const edgeHealth = await edgeDefault(new Request("https://edge.example/health"));
@@ -577,5 +662,31 @@ describe("ActiveCard Remote MCP (Streamable HTTP + OAuth 2.1 + RLS)", () => {
       revertedFromRevision: 2,
       revision: 3,
     });
+  });
+
+  test("reintenta con backoff ante HTTP 429 transitorios de Supabase Storage", async () => {
+    const supa = createSupabaseMock();
+    supa.setStorage429Count(2);
+    const handler = createMcpHttpHandler({
+      config: { url: SYNC_URL, publicKey: PUBLIC_KEY },
+      resourceMetadataUrl: RESOURCE_META_URL,
+      retryBaseDelayMs: 0,
+      fetchImpl: supa.fetchImpl,
+    });
+
+    const res = await handler(
+      mcpPost("tok-a", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "activecard_account_status", arguments: {} },
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.result.isError).toBeUndefined();
+    const payload = JSON.parse(body.result.content[0].text);
+    expect(payload.connected).toBe(true);
+    expect(payload.counts.decks).toBe(1);
   });
 });

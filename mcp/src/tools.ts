@@ -10,12 +10,36 @@ import type { McpToolDefinition } from "./protocol";
 import type { ActiveCardStore } from "./store";
 import type { CardRow, DeckFileRow, DeckRow, FolderRow, LinkPair, NoteRow, SyncDocument } from "./types";
 
+export const MCP_TOOL_COUNT = 13;
+
+const READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+const WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+
+const STATE_WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
 export const ACTIVECARD_MCP_INSTRUCTIONS =
   "ActiveCard soporta en frente/dorso de tarjetas y cuerpo de notas: " +
   "(1) LaTeX matemático/financiero ($...$ inline y $$...$$ en bloque, ej. \\frac, \\sqrt, \\sum, \\boxed{}, \\cancel{}, \\underbrace{}, \\angl{n}; nunca envuelvas dinero como $100 en $...$); " +
   "(2) marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[rojo|naranja|amarillo|verde|azul|violeta:texto]], [texto](url)); " +
   "(3) bloques JSON ricos en `front`, `back` y `note.body`: paragraph, heading, quote, separator, math, code, callout, link, bullets, numbered, toggle, table y spans. " +
-  "Antes de ejecutar borrados (`delete_folder`, `delete_deck`, `delete_card`, `delete_note`, `delete_deck_file`) o reescrituras amplias —especialmente por voz desde el celular—, confirmá explícitamente con el usuario.";
+  "Para operaciones frecuentes usá preferentemente las herramientas tipadas `activecard_create_card`, `activecard_update_card`, `activecard_upsert_note` y `activecard_update_deck_state`. " +
+  "Los repasos y la programación FSRS son exclusivos de la app. Antes de ejecutar borrados (`delete_folder`, `delete_deck`, `delete_card`, `delete_note`, `delete_deck_file`) o reescrituras amplias —especialmente por voz desde el celular—, confirmá explícitamente con el usuario.";
 
 const textEncoder = new TextEncoder();
 const DEFAULT_MAX_REVIEWS = 40;
@@ -587,21 +611,375 @@ function deleteDeckFromDoc(doc: SyncDocument, deckId: string): number {
   return cardIds.length;
 }
 
+const ACTION_TYPES = [
+  "create_folder",
+  "rename_folder",
+  "move_folder",
+  "delete_folder",
+  "create_deck",
+  "update_deck",
+  "delete_deck",
+  "attach_deck_file",
+  "delete_deck_file",
+  "create_card",
+  "update_card",
+  "delete_card",
+  "create_note",
+  "update_note",
+  "delete_note",
+  "update_daily_limits",
+] as const;
+
+const ACTION_SCHEMAS: Record<string, string> = {
+  create_folder: '{ "type": "create_folder", "name": string, "parentId"?: string|null, "refId"?: string }',
+  rename_folder: '{ "type": "rename_folder", "folderId": string, "name": string }',
+  move_folder: '{ "type": "move_folder", "folderId": string, "parentId": string|null }',
+  delete_folder:
+    '{ "type": "delete_folder", "folderId": string, "confirmName": "<nombre exacto>", "deleteDeckIds"?: string[] }',
+  create_deck:
+    '{ "type": "create_deck", "name": string, "folderId"?: string|null, "priority"?: 0..100, "icon"?: string|null, "tagNames"?: string[], "refId"?: string }',
+  update_deck:
+    '{ "type": "update_deck", "deckId": string, "name"?: string, "folderId"?: string|null, "priority"?: 0..100, "paused"?: boolean, "icon"?: string|null, "tagNames"?: string[] } (o usá activecard_update_deck_state)',
+  delete_deck: '{ "type": "delete_deck", "deckId": string, "confirmName": "<nombre exacto>" }',
+  attach_deck_file:
+    '{ "type": "attach_deck_file", "deckId": string, "name": string, "kind": "text"|"file", "mimeType"?: string, "textContent"?: string, "base64Content"?: string }',
+  delete_deck_file: '{ "type": "delete_deck_file", "fileId": string, "confirmDelete": true }',
+  create_card:
+    '{ "type": "create_card", "deckId": string, "front": string|blocks[], "back": string|blocks[], "source"?: "manual"|"ai"|"hybrid", "starred"?: boolean, "suspended"?: boolean, "position"?: number|null } (o usá activecard_create_card)',
+  update_card:
+    '{ "type": "update_card", "cardId": string, "deckId"?: string, "front"?: string|blocks[], "back"?: string|blocks[], "starred"?: boolean, "suspended"?: boolean, "position"?: number|null } (o usá activecard_update_card)',
+  delete_card: '{ "type": "delete_card", "cardId": string, "confirmDelete": true }',
+  create_note:
+    '{ "type": "create_note", "title"?: string, "description"?: string, "body"?: string|blocks[], "icon"?: string|null, "pinned"?: boolean, "deckIds"?: string[], "folderIds"?: string[], "tagNames"?: string[] } (o usá activecard_upsert_note)',
+  update_note:
+    '{ "type": "update_note", "noteId": string, "title"?: string, "description"?: string, "body"?: string|blocks[], "icon"?: string|null, "pinned"?: boolean, "deckIds"?: string[], "folderIds"?: string[], "tagNames"?: string[] } (o usá activecard_upsert_note)',
+  delete_note: '{ "type": "delete_note", "noteId": string, "confirmDelete": true }',
+  update_daily_limits: '{ "type": "update_daily_limits", "maxReviews"?: 0..100, "maxNew"?: 0..50 }',
+};
+
+const FSRS_FORBIDDEN_FIELDS = [
+  "rating",
+  "review",
+  "lapses",
+  "reps",
+  "stability",
+  "difficulty",
+  "due",
+  "elapsed_days",
+  "scheduled_days",
+  "state",
+  "last_review",
+] as const;
+
+function pickDefined(source: Record<string, unknown>, keys: string[]): { found: boolean; value: unknown } {
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+      return { found: true, value: source[key] };
+    }
+  }
+  return { found: false, value: undefined };
+}
+
+function copyIfDefined(
+  target: Record<string, unknown>,
+  targetKey: string,
+  source: Record<string, unknown>,
+  sourceKeys: string[]
+) {
+  const picked = pickDefined(source, sourceKeys);
+  if (picked.found) {
+    target[targetKey] = picked.value;
+  }
+}
+
+function normalizeActionInput(rawInput: unknown): { type: string; normalized: Record<string, unknown> } {
+  if (!isRecord(rawInput) || typeof rawInput.type !== "string" || !rawInput.type.trim()) {
+    throw new Error(
+      `Cada acción debe ser un objeto con campo string \`type\`. Tipos válidos: ${ACTION_TYPES.join(", ")}.`
+    );
+  }
+
+  let flat: Record<string, unknown> = { ...rawInput };
+  if (rawInput.payload !== undefined) {
+    if (!isRecord(rawInput.payload)) {
+      throw new Error("El campo opcional `payload` debe ser un objeto JSON.");
+    }
+    const rest = { ...rawInput };
+    delete rest.payload;
+    flat = { ...rawInput.payload, ...rest };
+  }
+
+  const originalType = String(flat.type).trim();
+  const refPick = pickDefined(flat, ["refId", "ref_id"]);
+  const targetPick = pickDefined(flat, ["target_id", "targetId"]);
+
+  let canonicalType = originalType;
+  let forcePaused: boolean | undefined;
+  let defaultSuspended: boolean | undefined;
+  let defaultStarred: boolean | undefined;
+
+  if (originalType === "edit_deck" || originalType === "rename_deck" || originalType === "move_deck") {
+    canonicalType = "update_deck";
+  } else if (originalType === "pause_deck") {
+    canonicalType = "update_deck";
+    forcePaused = true;
+  } else if (originalType === "resume_deck") {
+    canonicalType = "update_deck";
+    forcePaused = false;
+  } else if (originalType === "edit_card" || originalType === "move_card") {
+    canonicalType = "update_card";
+  } else if (originalType === "suspend_card") {
+    canonicalType = "update_card";
+    defaultSuspended = true;
+  } else if (originalType === "star_card") {
+    canonicalType = "update_card";
+    defaultStarred = true;
+  } else if (originalType === "edit_note") {
+    canonicalType = "update_note";
+  } else if (originalType === "edit_folder") {
+    const hasName = pickDefined(flat, ["name", "title", "nombre", "newName", "new_name"]).found;
+    const hasParent = pickDefined(flat, [
+      "parentId",
+      "parent_id",
+      "targetFolderId",
+      "target_folder_id",
+    ]).found;
+    if (hasName && hasParent) {
+      throw new Error(
+        "edit_folder no puede renombrar y mover en un solo paso; usá rename_folder y move_folder (o activecard_batch_actions)."
+      );
+    }
+    canonicalType = hasParent ? "move_folder" : "rename_folder";
+  } else if (originalType === "set_daily_limits") {
+    canonicalType = "update_daily_limits";
+  }
+
+  const out: Record<string, unknown> = { type: canonicalType };
+  if (refPick.found) out.refId = refPick.value;
+
+  switch (canonicalType) {
+    case "create_folder": {
+      copyIfDefined(out, "name", flat, ["name", "title", "nombre"]);
+      copyIfDefined(out, "parentId", flat, ["parentId", "parent_id", "parentFolderId", "parent_folder_id"]);
+      break;
+    }
+    case "rename_folder": {
+      copyIfDefined(out, "folderId", flat, ["folderId", "folder_id", "id"]);
+      if (out.folderId === undefined && targetPick.found) out.folderId = targetPick.value;
+      copyIfDefined(out, "name", flat, ["name", "title", "nombre", "newName", "new_name"]);
+      break;
+    }
+    case "move_folder": {
+      copyIfDefined(out, "folderId", flat, ["folderId", "folder_id", "id"]);
+      if (out.folderId === undefined && targetPick.found) out.folderId = targetPick.value;
+      copyIfDefined(out, "parentId", flat, [
+        "parentId",
+        "parent_id",
+        "parentFolderId",
+        "parent_folder_id",
+        "targetFolderId",
+        "target_folder_id",
+      ]);
+      break;
+    }
+    case "delete_folder": {
+      copyIfDefined(out, "folderId", flat, ["folderId", "folder_id", "id"]);
+      if (out.folderId === undefined && targetPick.found) out.folderId = targetPick.value;
+      copyIfDefined(out, "confirmName", flat, ["confirmName", "confirm_name"]);
+      copyIfDefined(out, "deleteDeckIds", flat, ["deleteDeckIds", "delete_deck_ids"]);
+      break;
+    }
+    case "create_deck": {
+      copyIfDefined(out, "name", flat, ["name", "title", "nombre"]);
+      copyIfDefined(out, "folderId", flat, ["folderId", "folder_id", "parentId", "parent_id"]);
+      copyIfDefined(out, "priority", flat, ["priority"]);
+      copyIfDefined(out, "icon", flat, ["icon", "icono"]);
+      copyIfDefined(out, "tagNames", flat, ["tagNames", "tag_names", "tags"]);
+      const pausedPick = pickDefined(flat, ["paused", "pausado"]);
+      if (out.priority === undefined && pausedPick.found) {
+        if (typeof pausedPick.value !== "boolean") {
+          throw new Error("paused debe ser booleano (true para priority: 0, false para priority: 100).");
+        }
+        out.priority = pausedPick.value ? 0 : 100;
+      }
+      break;
+    }
+    case "update_deck": {
+      copyIfDefined(out, "deckId", flat, ["deckId", "deck_id", "id"]);
+      if (out.deckId === undefined && targetPick.found) out.deckId = targetPick.value;
+      copyIfDefined(out, "name", flat, ["name", "title", "nombre", "newName", "new_name"]);
+      copyIfDefined(out, "folderId", flat, [
+        "folderId",
+        "folder_id",
+        "parentId",
+        "parent_id",
+        "targetFolderId",
+        "target_folder_id",
+      ]);
+      copyIfDefined(out, "priority", flat, ["priority"]);
+      copyIfDefined(out, "icon", flat, ["icon", "icono"]);
+      copyIfDefined(out, "tagNames", flat, ["tagNames", "tag_names", "tags"]);
+      const pausedPick = pickDefined(flat, ["paused", "pausado"]);
+      if (out.priority === undefined) {
+        if (pausedPick.found) {
+          if (typeof pausedPick.value !== "boolean") {
+            throw new Error("paused debe ser booleano (true para priority: 0, false para priority: 100).");
+          }
+          out.priority = pausedPick.value ? 0 : 100;
+        } else if (forcePaused !== undefined) {
+          out.priority = forcePaused ? 0 : 100;
+        }
+      }
+      break;
+    }
+    case "delete_deck": {
+      copyIfDefined(out, "deckId", flat, ["deckId", "deck_id", "id"]);
+      if (out.deckId === undefined && targetPick.found) out.deckId = targetPick.value;
+      copyIfDefined(out, "confirmName", flat, ["confirmName", "confirm_name"]);
+      break;
+    }
+    case "create_card": {
+      for (const forbidden of FSRS_FORBIDDEN_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(flat, forbidden) && flat[forbidden] !== undefined) {
+          throw new Error(
+            `El campo "${forbidden}" pertenece al estado/repaso FSRS: los repasos y la programación FSRS son exclusivos de la app y no se editan por MCP.`
+          );
+        }
+      }
+      copyIfDefined(out, "deckId", flat, ["deckId", "deck_id"]);
+      copyIfDefined(out, "front", flat, ["front", "question", "pregunta", "frente"]);
+      copyIfDefined(out, "back", flat, ["back", "answer", "respuesta", "dorso"]);
+      copyIfDefined(out, "source", flat, ["source"]);
+      copyIfDefined(out, "starred", flat, ["starred", "favorite", "favorita", "destacada"]);
+      copyIfDefined(out, "suspended", flat, ["suspended", "paused", "suspendida"]);
+      copyIfDefined(out, "position", flat, ["position"]);
+      break;
+    }
+    case "update_card": {
+      for (const forbidden of FSRS_FORBIDDEN_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(flat, forbidden) && flat[forbidden] !== undefined) {
+          throw new Error(
+            `El campo "${forbidden}" pertenece al estado/repaso FSRS: los repasos y la programación FSRS son exclusivos de la app y no se editan por MCP.`
+          );
+        }
+      }
+      copyIfDefined(out, "cardId", flat, ["cardId", "card_id", "id"]);
+      if (out.cardId === undefined && targetPick.found) out.cardId = targetPick.value;
+      copyIfDefined(out, "deckId", flat, ["deckId", "deck_id", "targetDeckId", "target_deck_id"]);
+      copyIfDefined(out, "front", flat, ["front", "question", "pregunta", "frente"]);
+      copyIfDefined(out, "back", flat, ["back", "answer", "respuesta", "dorso"]);
+      copyIfDefined(out, "starred", flat, ["starred", "favorite", "favorita", "destacada"]);
+      copyIfDefined(out, "suspended", flat, ["suspended", "paused", "suspendida"]);
+      copyIfDefined(out, "position", flat, ["position"]);
+      if (out.suspended === undefined && defaultSuspended !== undefined) out.suspended = defaultSuspended;
+      if (out.starred === undefined && defaultStarred !== undefined) out.starred = defaultStarred;
+      break;
+    }
+    case "delete_card": {
+      copyIfDefined(out, "cardId", flat, ["cardId", "card_id", "id"]);
+      if (out.cardId === undefined && targetPick.found) out.cardId = targetPick.value;
+      copyIfDefined(out, "confirmDelete", flat, ["confirmDelete", "confirm_delete"]);
+      break;
+    }
+    case "create_note": {
+      copyIfDefined(out, "title", flat, ["title", "titulo", "name"]);
+      copyIfDefined(out, "description", flat, ["description", "descripcion", "summary", "resumen"]);
+      copyIfDefined(out, "body", flat, ["body", "content", "contenido", "text", "texto", "cuerpo"]);
+      copyIfDefined(out, "icon", flat, ["icon", "icono"]);
+      copyIfDefined(out, "pinned", flat, ["pinned", "fijada"]);
+      copyIfDefined(out, "deckIds", flat, ["deckIds", "deck_ids"]);
+      if (out.deckIds === undefined) {
+        const singleDeck = pickDefined(flat, ["deckId", "deck_id"]);
+        if (singleDeck.found && typeof singleDeck.value === "string" && singleDeck.value.trim()) {
+          out.deckIds = [singleDeck.value.trim()];
+        }
+      }
+      copyIfDefined(out, "folderIds", flat, ["folderIds", "folder_ids"]);
+      if (out.folderIds === undefined) {
+        const singleFolder = pickDefined(flat, ["folderId", "folder_id"]);
+        if (singleFolder.found && typeof singleFolder.value === "string" && singleFolder.value.trim()) {
+          out.folderIds = [singleFolder.value.trim()];
+        }
+      }
+      copyIfDefined(out, "tagNames", flat, ["tagNames", "tag_names", "tags"]);
+      break;
+    }
+    case "update_note": {
+      copyIfDefined(out, "noteId", flat, ["noteId", "note_id", "id"]);
+      if (out.noteId === undefined && targetPick.found) out.noteId = targetPick.value;
+      copyIfDefined(out, "title", flat, ["title", "titulo", "name"]);
+      copyIfDefined(out, "description", flat, ["description", "descripcion", "summary", "resumen"]);
+      copyIfDefined(out, "body", flat, ["body", "content", "contenido", "text", "texto", "cuerpo"]);
+      copyIfDefined(out, "icon", flat, ["icon", "icono"]);
+      copyIfDefined(out, "pinned", flat, ["pinned", "fijada"]);
+      copyIfDefined(out, "deckIds", flat, ["deckIds", "deck_ids"]);
+      if (out.deckIds === undefined) {
+        const singleDeck = pickDefined(flat, ["deckId", "deck_id"]);
+        if (singleDeck.found && typeof singleDeck.value === "string" && singleDeck.value.trim()) {
+          out.deckIds = [singleDeck.value.trim()];
+        }
+      }
+      copyIfDefined(out, "folderIds", flat, ["folderIds", "folder_ids"]);
+      if (out.folderIds === undefined) {
+        const singleFolder = pickDefined(flat, ["folderId", "folder_id"]);
+        if (singleFolder.found && typeof singleFolder.value === "string" && singleFolder.value.trim()) {
+          out.folderIds = [singleFolder.value.trim()];
+        }
+      }
+      copyIfDefined(out, "tagNames", flat, ["tagNames", "tag_names", "tags"]);
+      break;
+    }
+    case "delete_note": {
+      copyIfDefined(out, "noteId", flat, ["noteId", "note_id", "id"]);
+      if (out.noteId === undefined && targetPick.found) out.noteId = targetPick.value;
+      copyIfDefined(out, "confirmDelete", flat, ["confirmDelete", "confirm_delete"]);
+      break;
+    }
+    case "attach_deck_file": {
+      copyIfDefined(out, "deckId", flat, ["deckId", "deck_id"]);
+      copyIfDefined(out, "name", flat, ["name", "filename", "fileName", "file_name"]);
+      copyIfDefined(out, "kind", flat, ["kind"]);
+      copyIfDefined(out, "mimeType", flat, ["mimeType", "mime_type"]);
+      copyIfDefined(out, "textContent", flat, ["textContent", "text_content", "content", "text"]);
+      copyIfDefined(out, "base64Content", flat, ["base64Content", "base64_content", "base64"]);
+      if (out.kind === undefined) {
+        if (out.textContent !== undefined && out.base64Content === undefined) out.kind = "text";
+        else if (out.base64Content !== undefined && out.textContent === undefined) out.kind = "file";
+      }
+      break;
+    }
+    case "delete_deck_file": {
+      copyIfDefined(out, "fileId", flat, ["fileId", "file_id", "deckFileId", "deck_file_id", "id"]);
+      if (out.fileId === undefined && targetPick.found) out.fileId = targetPick.value;
+      copyIfDefined(out, "confirmDelete", flat, ["confirmDelete", "confirm_delete"]);
+      break;
+    }
+    case "update_daily_limits": {
+      copyIfDefined(out, "maxReviews", flat, ["maxReviews", "max_reviews", "reviewsPerDay", "repasosDiarios"]);
+      copyIfDefined(out, "maxNew", flat, ["maxNew", "max_new", "newCardsPerDay", "nuevasDiarias"]);
+      break;
+    }
+    default:
+      Object.assign(out, flat, { type: canonicalType });
+      break;
+  }
+
+  return { type: canonicalType, normalized: out };
+}
+
 function executeSingleAction(
   doc: SyncDocument,
-  rawAction: unknown,
+  rawInput: unknown,
   ctx: { nowMs: number; nowIso: string; refMap: Map<string, string> }
 ) {
-  if (!isRecord(rawAction) || typeof rawAction.type !== "string" || !rawAction.type.trim()) {
-    throw new Error("Cada acción debe ser un objeto con campo string `type`.");
-  }
-  const type = rawAction.type.trim();
+  const { type, normalized: rawAction } = normalizeActionInput(rawInput);
   const refId = asOptionalString(rawAction.refId)?.trim();
   const registerRef = (id: string) => {
     if (refId) ctx.refMap.set(refId, id);
   };
 
-  switch (type) {
+  try {
+    switch (type) {
     case "create_folder": {
       const name = asOptionalString(rawAction.name)?.trim() || "";
       if (!name) throw new Error("create_folder requiere un nombre no vacío.");
@@ -1093,7 +1471,17 @@ function executeSingleAction(
     }
 
     default:
-      throw new Error(`Acción no soportada: ${type}. Los repasos FSRS no se registran por MCP.`);
+      throw new Error(
+        `Acción no soportada: "${type}". Acciones válidas: ${ACTION_TYPES.join(", ")}. Los repasos FSRS no se registran por MCP.`
+      );
+    }
+  } catch (error) {
+    const schemaHint = ACTION_SCHEMAS[type];
+    const message = error instanceof Error ? error.message : String(error);
+    if (schemaHint && !message.includes("Esquema esperado:")) {
+      throw new Error(`${message} Esquema esperado: ${schemaHint}`);
+    }
+    throw error;
   }
 }
 
@@ -1104,13 +1492,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_account_status",
       description:
         "Devuelve el estado de la cuenta conectada en Supabase, revisión en nube, límites diarios y conteos de biblioteca.",
-      annotations: {
-        title: "Estado de cuenta ActiveCard",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: { ...READ_ONLY_ANNOTATIONS, title: "Estado de cuenta ActiveCard" },
       inputSchema: {
         type: "object",
         properties: {},
@@ -1746,29 +2128,42 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_apply_action",
       description:
-        "Aplica una acción atómica validada sobre carpetas, mazos, archivos de mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Devuelve undoToken si modifica la nube. Confirmar explícitamente con el usuario antes de borrar (`delete_folder`, `delete_deck`, `delete_card`, `delete_note`, `delete_deck_file`) o sobrescribir contenido extenso, especialmente por voz. Frente (`front`), dorso (`back`) y notas (`body`) admiten LaTeX ($...$ inline y $$...$$ en bloque, ej. \\frac, \\boxed, \\cancel, \\underbrace, \\angl; nunca envolver dinero como $100), marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[color:texto]], [texto](url)) O una lista de bloques JSON ricos.",
-      annotations: {
-        title: "Aplicar acción en ActiveCard",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+        "Aplica una acción atómica validada sobre carpetas, mazos, archivos de mazos, tarjetas, notas o límites diarios (sin registrar repasos FSRS). Para operaciones frecuentes usá preferentemente `activecard_create_card`, `activecard_update_card`, `activecard_upsert_note` o `activecard_update_deck_state`. Acepta alias comunes en inglés/español y devuelve undoToken si modifica la nube. Confirmar explícitamente con el usuario antes de borrar (`delete_folder`, `delete_deck`, `delete_card`, `delete_note`, `delete_deck_file`) o sobrescribir contenido extenso, especialmente por voz. Frente (`front`), dorso (`back`) y notas (`body`) admiten LaTeX ($...$ inline y $$...$$ en bloque, ej. \\frac, \\boxed, \\cancel, \\underbrace, \\angl; nunca envolver dinero como $100), marcas inline (**negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, `código`, [[color:texto]], [texto](url)) O una lista de bloques JSON ricos.",
+      annotations: { ...WRITE_ANNOTATIONS, title: "Aplicar acción en ActiveCard" },
       inputSchema: {
         type: "object",
         properties: {
           action: {
             type: "object",
+            required: ["type"],
+            properties: {
+              type: {
+                type: "string",
+                enum: [...ACTION_TYPES],
+                description: "Tipo exacto de acción a ejecutar.",
+              },
+            },
             description:
-              "Objeto con `type` y campos según acción (admite `refId` y referencias `$ref:<refId>` en lotes). Acciones: " +
-              "`create_folder` ({name, parentId?}), `rename_folder` ({folderId, name}), `move_folder` ({folderId, parentId}), `delete_folder` ({folderId, confirmName, deleteDeckIds?}), " +
-              "`create_deck` ({name, folderId?, priority?, icon?, tagNames?}), `update_deck` ({deckId, name?, folderId?, priority?, icon?, tagNames?}), `delete_deck` ({deckId, confirmName}), " +
-              "`attach_deck_file` ({deckId, name, kind:'text'|'file', mimeType?, textContent?, base64Content?}), `delete_deck_file` ({fileId, confirmDelete:true}), " +
-              "`create_card` ({deckId, front, back, source?:'manual'|'ai'|'hybrid', starred?, suspended?, position?}), `update_card` ({cardId, deckId?, front?, back?, starred?, suspended?, position?}), `delete_card` ({cardId, confirmDelete:true}), " +
-              "`create_note` ({title?, description?, body?, icon?, pinned?, deckIds?, folderIds?, tagNames?}), `update_note` ({noteId, title?, description?, body?, icon?, pinned?, deckIds?, folderIds?, tagNames?}), `delete_note` ({noteId, confirmDelete:true}), " +
-              "`update_daily_limits` ({maxReviews?, maxNew?}). " +
+              "Objeto con `type` y campos según acción (admite `refId` y referencias `$ref:<refId>` en lotes). Esquemas exactos por acción: " +
+              "`create_folder`: {type, name, parentId?, refId?}; " +
+              "`rename_folder`: {type, folderId, name}; " +
+              "`move_folder`: {type, folderId, parentId}; " +
+              "`delete_folder`: {type, folderId, confirmName, deleteDeckIds?}; " +
+              "`create_deck`: {type, name, folderId?, priority?, icon?, tagNames?, refId?}; " +
+              "`update_deck`: {type, deckId, name?, folderId?, priority?, paused?, icon?, tagNames?}; " +
+              "`delete_deck`: {type, deckId, confirmName}; " +
+              "`attach_deck_file`: {type, deckId, name, kind:'text'|'file', mimeType?, textContent?, base64Content?}; " +
+              "`delete_deck_file`: {type, fileId, confirmDelete:true}; " +
+              "`create_card`: {type, deckId, front, back, source?:'manual'|'ai'|'hybrid', starred?, suspended?, position?}; " +
+              "`update_card`: {type, cardId, deckId?, front?, back?, starred?, suspended?, position?}; " +
+              "`delete_card`: {type, cardId, confirmDelete:true}; " +
+              "`create_note`: {type, title?, description?, body?, icon?, pinned?, deckIds?, folderIds?, tagNames?}; " +
+              "`update_note`: {type, noteId, title?, description?, body?, icon?, pinned?, deckIds?, folderIds?, tagNames?}; " +
+              "`delete_note`: {type, noteId, confirmDelete:true}; " +
+              "`update_daily_limits`: {type, maxReviews?, maxNew?}. " +
               "Formato rico en `front`, `back` y `body`: string (con LaTeX $...$/$$...$$, `código`, ```lang, **negrita**, *cursiva*, __subrayado__, ==resaltado==, ~~tachado~~, [[rojo|naranja|amarillo|verde|azul|violeta:texto]], [texto](url)) " +
               "o array de bloques JSON: `{type:'paragraph'|'heading'(level:1|2|3)|'quote', text|spans, align?}`, `{type:'separator'}`, `{type:'math', latex}`, `{type:'code', language?, code}`, `{type:'callout', tone?:'azul'|'verde'|'rojo'|'amarillo'|'violeta', icon?, text|blocks}`, `{type:'link', url, title?, description?, variant?:'bookmark'|'card'}`, `{type:'bullets'|'numbered', start?, items}`, `{type:'toggle', title, blocks}`, `{type:'table', hasHeader?, rows}`. Cada `span` admite `{text, bold?, italic?, underline?, strike?, highlight?, code?, color?, link?:{href, display?:'inline'|'mention'}}`.",
+            additionalProperties: true,
           },
           dryRun: { type: "boolean", default: false },
         },
@@ -1797,14 +2192,8 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
     {
       name: "activecard_batch_actions",
       description:
-        "Ejecuta hasta 50 acciones en un único commit atómico (todo o nada). Permite encadenar `refId` mediante `$ref:<refId>`. Confirmar explícitamente con el usuario antes de incluir borrados (`delete_*`) o reescrituras amplias, especialmente por voz. Admite LaTeX ($...$ y $$...$$, sin envolver precios como $100), `código`, bloques `code`/`callout`/`math`/`link`/`toggle`/`table` y marcas inline en `front`, `back` y `note.body` (ver `activecard_apply_action`).",
-      annotations: {
-        title: "Aplicar lote de acciones",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+        "Ejecuta hasta 50 acciones en un único commit atómico (todo o nada). Permite encadenar `refId` mediante `$ref:<refId>` y acepta alias comunes en inglés/español. Confirmar explícitamente con el usuario antes de incluir borrados (`delete_*`) o reescrituras amplias, especialmente por voz. Admite LaTeX ($...$ y $$...$$, sin envolver precios como $100), `código`, bloques `code`/`callout`/`math`/`link`/`toggle`/`table` y marcas inline en `front`, `back` y `note.body` (ver `activecard_apply_action`).",
+      annotations: { ...WRITE_ANNOTATIONS, title: "Aplicar lote de acciones" },
       inputSchema: {
         type: "object",
         properties: {
@@ -1814,8 +2203,17 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
             maxItems: 50,
             items: {
               type: "object",
+              required: ["type"],
+              properties: {
+                type: {
+                  type: "string",
+                  enum: [...ACTION_TYPES],
+                  description: "Tipo de acción a ejecutar.",
+                },
+              },
               description:
-                "Acción válida con `type` y sus campos (mismo contrato de acciones, LaTeX `$...$`/`$$...$$`, marcas inline y bloques JSON ricos de `activecard_apply_action`).",
+                "Acción válida con `type` y sus campos (mismo contrato de esquemas, LaTeX `$...$`/`$$...$$`, marcas inline y bloques JSON ricos de `activecard_apply_action`).",
+              additionalProperties: true,
             },
           },
           dryRun: { type: "boolean", default: false },
@@ -1854,13 +2252,7 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
       name: "activecard_undo_action",
       description:
         "Deshace la última mutación identificada por undoToken si la nube no avanzó desde otro dispositivo.",
-      annotations: {
-        title: "Deshacer mutación",
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+      annotations: { ...WRITE_ANNOTATIONS, title: "Deshacer mutación" },
       inputSchema: {
         type: "object",
         properties: {
@@ -1873,6 +2265,204 @@ export function createActiveCardTools(store: ActiveCardStore): McpToolDefinition
         const token = asOptionalString(args.undoToken)?.trim();
         if (!token) throw new Error("undoToken es obligatorio.");
         return await store.undoAction(token);
+      },
+    },
+
+    {
+      name: "activecard_create_card",
+      description:
+        "Crea una tarjeta nueva en un mazo con parámetros tipados. Devuelve undoToken. Frente (`front`) y dorso (`back`) admiten string (LaTeX $...$/$$...$$, marcas inline) o array de bloques JSON ricos.",
+      annotations: { ...WRITE_ANNOTATIONS, title: "Crear tarjeta ActiveCard" },
+      inputSchema: {
+        type: "object",
+        required: ["deckId", "front", "back"],
+        properties: {
+          deckId: { type: "string", description: "ID del mazo destino." },
+          front: {
+            description: "Frente de la tarjeta: string (LaTeX/marcas inline) o array de bloques JSON ricos.",
+          },
+          back: {
+            description: "Dorso de la tarjeta: string (LaTeX/marcas inline) o array de bloques JSON ricos.",
+          },
+          source: { type: "string", enum: ["manual", "ai", "hybrid"], default: "manual" },
+          starred: { type: "boolean", default: false },
+          suspended: { type: "boolean", default: false },
+          position: { type: ["integer", "null"], minimum: 0 },
+          dryRun: { type: "boolean", default: false },
+        },
+        additionalProperties: false,
+      },
+      handler: async (args) => {
+        const dryRun = Boolean(args.dryRun);
+        const action: Record<string, unknown> = {
+          type: "create_card",
+          deckId: args.deckId,
+          front: args.front,
+          back: args.back,
+          ...(args.source !== undefined ? { source: args.source } : {}),
+          ...(args.starred !== undefined ? { starred: args.starred } : {}),
+          ...(args.suspended !== undefined ? { suspended: args.suspended } : {}),
+          ...(Object.prototype.hasOwnProperty.call(args, "position") ? { position: args.position } : {}),
+        };
+        return await store.mutateWorkspace(
+          ({ document, nowMs, nowIso }) => {
+            const refMap = new Map<string, string>();
+            const result = executeSingleAction(document, action, { nowMs, nowIso, refMap });
+            return { nextDocument: document, result, undoSummary: "create_card" };
+          },
+          { dryRun, undoSummary: "create_card" }
+        );
+      },
+    },
+
+    {
+      name: "activecard_update_card",
+      description:
+        "Edita, mueve de mazo, marca con estrella o suspende/reactiva una tarjeta existente sin tocar su programación FSRS. Devuelve undoToken.",
+      annotations: { ...STATE_WRITE_ANNOTATIONS, title: "Editar o mover tarjeta ActiveCard" },
+      inputSchema: {
+        type: "object",
+        required: ["cardId"],
+        properties: {
+          cardId: { type: "string", description: "ID de la tarjeta." },
+          deckId: { type: "string", description: "Nuevo mazo destino (opcional)." },
+          front: { description: "Nuevo frente (string o bloques JSON ricos)." },
+          back: { description: "Nuevo dorso (string o bloques JSON ricos)." },
+          starred: { type: "boolean", description: "Destacar o quitar estrella." },
+          suspended: { type: "boolean", description: "true para suspender de repaso; false para reactivar." },
+          position: { type: ["integer", "null"], minimum: 0 },
+          dryRun: { type: "boolean", default: false },
+        },
+        additionalProperties: false,
+      },
+      handler: async (args) => {
+        const hasChangeField = ["deckId", "front", "back", "starred", "suspended", "position"].some((k) =>
+          Object.prototype.hasOwnProperty.call(args, k) && args[k] !== undefined
+        );
+        if (!hasChangeField) {
+          throw new Error(
+            "activecard_update_card requiere al menos un campo a modificar (deckId, front, back, starred, suspended o position)."
+          );
+        }
+        const dryRun = Boolean(args.dryRun);
+        const action: Record<string, unknown> = {
+          type: "update_card",
+          cardId: args.cardId,
+          ...(args.deckId !== undefined ? { deckId: args.deckId } : {}),
+          ...(args.front !== undefined ? { front: args.front } : {}),
+          ...(args.back !== undefined ? { back: args.back } : {}),
+          ...(args.starred !== undefined ? { starred: args.starred } : {}),
+          ...(args.suspended !== undefined ? { suspended: args.suspended } : {}),
+          ...(Object.prototype.hasOwnProperty.call(args, "position") ? { position: args.position } : {}),
+        };
+        return await store.mutateWorkspace(
+          ({ document, nowMs, nowIso }) => {
+            const refMap = new Map<string, string>();
+            const result = executeSingleAction(document, action, { nowMs, nowIso, refMap });
+            return { nextDocument: document, result, undoSummary: "update_card" };
+          },
+          { dryRun, undoSummary: "update_card" }
+        );
+      },
+    },
+
+    {
+      name: "activecard_upsert_note",
+      description:
+        "Crea una nota nueva (si no se envía `noteId`) o actualiza una nota existente (si se pasa `noteId`), permitiendo editar cuerpo rico y vínculos con mazos, carpetas y etiquetas. Devuelve undoToken.",
+      annotations: { ...WRITE_ANNOTATIONS, title: "Crear o actualizar nota ActiveCard" },
+      inputSchema: {
+        type: "object",
+        properties: {
+          noteId: { type: "string", description: "Si se indica, actualiza esa nota; si se omite, crea una nueva." },
+          title: { type: "string" },
+          description: { type: "string" },
+          body: { description: "Cuerpo de la nota: string (LaTeX/marcas inline) o array de bloques JSON ricos." },
+          icon: { type: ["string", "null"] },
+          pinned: { type: "boolean" },
+          deckIds: { type: "array", items: { type: "string" } },
+          folderIds: { type: "array", items: { type: "string" } },
+          tagNames: { type: "array", items: { type: "string" } },
+          dryRun: { type: "boolean", default: false },
+        },
+        additionalProperties: false,
+      },
+      handler: async (args) => {
+        const noteId = asOptionalString(args.noteId)?.trim();
+        const isUpdate = Boolean(noteId);
+        const type = isUpdate ? "update_note" : "create_note";
+        const dryRun = Boolean(args.dryRun);
+        const action: Record<string, unknown> = {
+          type,
+          ...(isUpdate ? { noteId } : {}),
+          ...(args.title !== undefined ? { title: args.title } : {}),
+          ...(args.description !== undefined ? { description: args.description } : {}),
+          ...(args.body !== undefined ? { body: args.body } : {}),
+          ...(Object.prototype.hasOwnProperty.call(args, "icon") ? { icon: args.icon } : {}),
+          ...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
+          ...(args.deckIds !== undefined ? { deckIds: args.deckIds } : {}),
+          ...(args.folderIds !== undefined ? { folderIds: args.folderIds } : {}),
+          ...(args.tagNames !== undefined ? { tagNames: args.tagNames } : {}),
+        };
+        return await store.mutateWorkspace(
+          ({ document, nowMs, nowIso }) => {
+            const refMap = new Map<string, string>();
+            const result = executeSingleAction(document, action, { nowMs, nowIso, refMap });
+            return { nextDocument: document, result, undoSummary: type };
+          },
+          { dryRun, undoSummary: type }
+        );
+      },
+    },
+
+    {
+      name: "activecard_update_deck_state",
+      description:
+        "Actualiza la configuración o estado de un mazo: pausar o reanudar (`paused`), ajustar `priority` (0–100), renombrar, mover de carpeta (`folderId`, null para raíz) o actualizar `tagNames`/`icon`. Devuelve undoToken.",
+      annotations: { ...STATE_WRITE_ANNOTATIONS, title: "Actualizar estado de mazo ActiveCard" },
+      inputSchema: {
+        type: "object",
+        required: ["deckId"],
+        properties: {
+          deckId: { type: "string", description: "ID del mazo." },
+          name: { type: "string" },
+          folderId: { type: ["string", "null"], description: "ID de carpeta destino o null para dejarlo suelto en raíz." },
+          priority: { type: "integer", minimum: 0, maximum: 100 },
+          paused: { type: "boolean", description: "true pausa el mazo (priority=0); false lo reanuda (priority=100 si no pasaste priority)." },
+          icon: { type: ["string", "null"] },
+          tagNames: { type: "array", items: { type: "string" } },
+          dryRun: { type: "boolean", default: false },
+        },
+        additionalProperties: false,
+      },
+      handler: async (args) => {
+        const hasChangeField = ["name", "folderId", "priority", "paused", "icon", "tagNames"].some((k) =>
+          Object.prototype.hasOwnProperty.call(args, k) && args[k] !== undefined
+        );
+        if (!hasChangeField) {
+          throw new Error(
+            "activecard_update_deck_state requiere al menos un campo a modificar (name, folderId, priority, paused, icon o tagNames)."
+          );
+        }
+        const dryRun = Boolean(args.dryRun);
+        const action: Record<string, unknown> = {
+          type: "update_deck",
+          deckId: args.deckId,
+          ...(args.name !== undefined ? { name: args.name } : {}),
+          ...(Object.prototype.hasOwnProperty.call(args, "folderId") ? { folderId: args.folderId } : {}),
+          ...(args.priority !== undefined ? { priority: args.priority } : {}),
+          ...(args.paused !== undefined ? { paused: args.paused } : {}),
+          ...(Object.prototype.hasOwnProperty.call(args, "icon") ? { icon: args.icon } : {}),
+          ...(args.tagNames !== undefined ? { tagNames: args.tagNames } : {}),
+        };
+        return await store.mutateWorkspace(
+          ({ document, nowMs, nowIso }) => {
+            const refMap = new Map<string, string>();
+            const result = executeSingleAction(document, action, { nowMs, nowIso, refMap });
+            return { nextDocument: document, result, undoSummary: "update_deck" };
+          },
+          { dryRun, undoSummary: "update_deck" }
+        );
       },
     },
   ];
