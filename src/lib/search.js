@@ -8,12 +8,32 @@ import { toPlainText } from "./richtext";
 
 export const MAX_CARD_RESULTS = 20;
 
+const NORMALIZE_CACHE_MAX = 4000;
+const NORMALIZE_MAX_LEN = 4096;
+const normalizeCache = new Map();
+
 // Normaliza para comparar: minúsculas y sin tildes/diacríticos.
 export function normalizeSearch(s) {
-  return (s || "")
+  const raw = s || "";
+  if (!raw) return "";
+  const canCache = raw.length <= NORMALIZE_MAX_LEN;
+  if (canCache && normalizeCache.has(raw)) {
+    const cached = normalizeCache.get(raw);
+    normalizeCache.delete(raw);
+    normalizeCache.set(raw, cached);
+    return cached;
+  }
+  const normalized = raw
     .toLowerCase()
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "");
+  if (canCache) {
+    if (normalizeCache.size >= NORMALIZE_CACHE_MAX) {
+      normalizeCache.delete(normalizeCache.keys().next().value);
+    }
+    normalizeCache.set(raw, normalized);
+  }
+  return normalized;
 }
 
 // Devuelve { folders, decks, cards } con lo que matchea la query.

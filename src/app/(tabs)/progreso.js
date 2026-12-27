@@ -53,6 +53,27 @@ export default function Progreso() {
   const setAnchoCard = setAnchoMedido;
   const metricWidth = anchoCard;
 
+  const loadStats = useCallback(async () => {
+    setData((prev) => (prev?.error ? null : prev));
+    try {
+      const [resumen, serie, actividad, forecast, debiles, totalDebiles, racha, limits] =
+        await Promise.all([
+          getRecallScoreSummary(),
+          getRecallScoreSeries(12),
+          getActivityMap(84),
+          getForecast(7),
+          listWeakCards(3),
+          countWeakCards(),
+          getStreak(),
+          getDailyLimits(),
+        ]);
+      setData({ resumen, serie, actividad, forecast, debiles, totalDebiles, racha, limits });
+    } catch (e) {
+      console.warn("No se pudieron leer las estadísticas:", e);
+      setData({ error: true });
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       let alive = true;
@@ -84,11 +105,11 @@ export default function Progreso() {
     return (
       <SectionSwipe index={4}>
         <Screen safeTop>
-          <Skeleton height={40} />
+          <Skeleton delayMs={140} height={40} />
           <View style={{ gap: spacing.md, marginTop: spacing.md }}>
-            <Skeleton height={190} />
-            <Skeleton height={190} />
-            <Skeleton height={150} />
+            <Skeleton delayMs={140} height={190} />
+            <Skeleton delayMs={140} height={190} />
+            <Skeleton delayMs={140} height={150} />
           </View>
         </Screen>
       </SectionSwipe>
@@ -98,12 +119,12 @@ export default function Progreso() {
   if (data.error) {
     return (
       <SectionSwipe index={4}>
-        <Screen safeTop>
+        <Screen safeTop style={{ justifyContent: "center", gap: spacing.md }}>
           <EmptyState
-            full
             icon="bar-chart-2"
-            text={"No se pudieron leer tus estadísticas.\nProbá volver a entrar."}
+            text={"No se pudieron leer tus estadísticas.\nProbá volver a intentar."}
           />
+          <Button label="Reintentar" kind="primary" onPress={loadStats} />
         </Screen>
       </SectionSwipe>
     );
@@ -316,11 +337,23 @@ export default function Progreso() {
                       ))}
                     </View>
                   </View>
-                ) : <View style={styles.dots}>
-                  {PAGINAS.map((p, i) => (
-                    <View key={p} style={[styles.dot, i === pagina && styles.dotOn]} />
-                  ))}
-                </View>}
+                ) : (
+                  <View style={styles.dots} accessibilityRole="tablist">
+                    {PAGINAS.map((p, i) => (
+                      <Pressable
+                        key={p}
+                        accessibilityRole="tab"
+                        accessibilityLabel={p}
+                        accessibilityState={{ selected: i === pagina }}
+                        onPress={() => setPagina(i)}
+                        hitSlop={10}
+                        style={styles.dotHit}
+                      >
+                        <View style={[styles.dot, i === pagina && styles.dotOn]} />
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
               </Card>
 
               {forecastCard()}
@@ -400,6 +433,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.08)",
   },
   webSegmentBtn: {
+    minHeight: 44,
+    justifyContent: "center",
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 8,
@@ -419,17 +454,23 @@ const styles = StyleSheet.create({
   dots: {
     flexDirection: "row",
     justifyContent: "center",
-    gap: 5,
-    marginTop: spacing.sm,
+    gap: 2,
+    marginTop: spacing.xs,
+  },
+  dotHit: {
+    minWidth: 28,
+    minHeight: 28,
+    alignItems: "center",
+    justifyContent: "center",
   },
   dot: {
-    width: 5,
-    height: 5,
+    width: 6,
+    height: 6,
     borderRadius: 999,
-    backgroundColor: "#FFFFFF24",
+    backgroundColor: "#FFFFFF28",
   },
   dotOn: {
-    width: 14,
+    width: 16,
     backgroundColor: colors.accentText,
   },
   weakRow: {

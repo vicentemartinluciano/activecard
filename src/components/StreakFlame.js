@@ -9,6 +9,7 @@ import LottieView from "lottie-react-native";
 import { useEffect, useRef } from "react";
 import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 
+import { useAppActive, useReducedMotion } from "./useReducedMotion";
 import { colors, font } from "../theme";
 
 // true = Lottie animado por `progress` (F61). Su loop corre por JS
@@ -35,11 +36,14 @@ const AnimatedLottieView = Animated.createAnimatedComponent(LottieView);
 function LottieFlame({ size, animate = true }) {
   const progress = useRef(new Animated.Value(0)).current;
   // El loop corre por JS (useNativeDriver false, como en FlowState): frenarlo
-  // cuando la pantalla pierde el foco — la Home queda montada debajo del
-  // repaso (tabs) y el loop de fondo congestionaba el hilo JS (flips lentos).
+  // cuando la pantalla pierde el foco, la app pasa a segundo plano o hay
+  // movimiento reducido — la Home queda montada debajo del repaso (tabs) y
+  // el loop de fondo congestionaba el hilo JS (flips lentos).
   const focused = useIsFocused();
+  const appActive = useAppActive();
+  const reducedMotion = useReducedMotion();
   useEffect(() => {
-    if (!animate) {
+    if (!animate || !appActive || reducedMotion) {
       progress.setValue(0.5); // frame estático del fuego, sin loop
       return undefined;
     }
@@ -54,7 +58,7 @@ function LottieFlame({ size, animate = true }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [progress, focused, animate]);
+  }, [progress, focused, animate, appActive, reducedMotion]);
   return (
     <AnimatedLottieView
       source={streakAnimation}

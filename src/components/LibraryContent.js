@@ -1,6 +1,6 @@
 import Feather from '@expo/vector-icons/Feather';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Platform, Pressable, Text, View } from 'react-native';
 import { libraryContents, locationLabel } from '../lib/libraryLocation';
 import { toPlainText } from '../lib/richtext';
@@ -37,19 +37,33 @@ export default function LibraryContent({ folders, decks, cards = [], tags = [], 
   }, [params.create, router]);
   const folder = folders.find((f) => f.id === folderId);
   const searching = !!query.trim();
-  const result = libraryContents({ folders, decks, cards, folderId, all, query, tagIds });
-  const rows = [
-    ...(result.folders.length ? [{ key: 'folders-label', label: folderId == null ? 'Carpetas' : 'Subcarpetas' }] : []),
-    ...result.folders.map((item) => ({ key: `folder-${item.id}`, kind: 'folder', item })),
-    { key: 'decks-label', label: all || tagIds.length ? 'Todos los mazos' : searching ? 'Mazos encontrados' : folderId == null ? 'Mazos sueltos' : 'Mazos' },
-    ...result.decks.map((item) => ({ key: `deck-${item.id}`, kind: 'deck', item })),
-    ...(result.cards.length ? [{ key: 'cards-label', label: 'Tarjetas encontradas' }] : []),
-    ...result.cards.map((item) => ({ key: `card-${item.id}`, kind: 'card', item })),
-  ];
+  const result = useMemo(
+    () => libraryContents({ folders, decks, cards, folderId, all, query, tagIds }),
+    [folders, decks, cards, folderId, all, query, tagIds]
+  );
+  const rows = useMemo(
+    () => [
+      ...(result.folders.length ? [{ key: 'folders-label', label: folderId == null ? 'Carpetas' : 'Subcarpetas' }] : []),
+      ...result.folders.map((item) => ({ key: `folder-${item.id}`, kind: 'folder', item })),
+      { key: 'decks-label', label: all || tagIds.length ? 'Todos los mazos' : searching ? 'Mazos encontrados' : folderId == null ? 'Mazos sueltos' : 'Mazos' },
+      ...result.decks.map((item) => ({ key: `deck-${item.id}`, kind: 'deck', item })),
+      ...(result.cards.length ? [{ key: 'cards-label', label: 'Tarjetas encontradas' }] : []),
+      ...result.cards.map((item) => ({ key: `card-${item.id}`, kind: 'card', item })),
+    ],
+    [result, folderId, all, tagIds.length, searching]
+  );
   const empty = !result.folders.length && !result.decks.length && !result.cards.length;
   const title = folder?.name || 'Biblioteca';
   return <>
-    <FlatList data={rows} keyExtractor={(row) => row.key} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing.sm, paddingBottom: spacing.xl }}
+    <FlatList
+      data={rows}
+      keyExtractor={(row) => row.key}
+      keyboardShouldPersistTaps="handled"
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      removeClippedSubviews={Platform.OS === 'android'}
+      contentContainerStyle={{ gap: spacing.sm, paddingBottom: spacing.xl }}
       ListHeaderComponent={<View style={{ gap: spacing.md, paddingBottom: spacing.sm }}>
         {folderId != null && <LibraryBreadcrumbs folders={folders} folderId={folderId} onNavigate={(route) => router.dismissTo(route)} />}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>

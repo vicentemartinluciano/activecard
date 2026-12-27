@@ -55,6 +55,8 @@ export default function HistorialGimnasio() {
               <Text style={styles.date}>{formatDate(item.updated_at)}</Text>
             </View>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Borrar charla ${item.title}`}
               onPress={(event) => {
                 event.stopPropagation();
                 remove(item);

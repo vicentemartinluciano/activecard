@@ -1,10 +1,11 @@
 import Feather from "@expo/vector-icons/Feather";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { Button, Card, Chip, Field, Screen } from "../../components/ui";
 import Collapsible from "../../components/Collapsible";
+import { useReducedMotion } from "../../components/useReducedMotion";
 import { getDeck } from "../../db/decks";
 import { locationLabel } from "../../lib/libraryLocation";
 import FolderPicker from "../../components/FolderPicker";
@@ -25,9 +26,52 @@ const SOURCES = [
   { key: "notion", label: "Notion", icon: "globe" },
 ];
 
+const NATIVE_DRIVER = Platform.OS !== "web";
+
+function GenerationProgressBar({ reducedMotion }) {
+  const progress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reducedMotion || typeof Animated?.loop !== "function" || typeof Animated?.timing !== "function") {
+      progress.setValue(0.5);
+      return undefined;
+    }
+    const loop = Animated.loop(
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: 1400,
+        ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+        useNativeDriver: NATIVE_DRIVER,
+      })
+    );
+    loop.start();
+    return () => loop.stop?.();
+  }, [progress, reducedMotion]);
+
+  return (
+    <View style={styles.progressTrack} pointerEvents="none">
+      <Animated.View
+        style={[
+          styles.progressBand,
+          {
+            transform: [
+              {
+                translateX: progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-120, 260],
+                }),
+              },
+            ],
+          },
+        ]}
+      />
+    </View>
+  );
+}
+
 // Fuente de material → IA (opcional) → preselección.
 export default function CrearConIA() {
   const router = useRouter();
+  const reducedMotion = useReducedMotion();
   const { folderId, deckId } = useLocalSearchParams();
   const [targetDeck, setTargetDeck] = useState(null);
   const lock = useRef(false);
@@ -107,9 +151,14 @@ export default function CrearConIA() {
     return (
       <Screen style={styles.center}>
         <Stack.Screen options={{ title: "Generar con IA" }} />
-        <ActivityIndicator color={colors.accent} size="large" />
-        <Text style={[type.body, { textAlign: "center" }]}>{busy}</Text>
-        <Text style={type.small}>Esto puede tardar un poco según el tamaño del material.</Text>
+        <Card style={styles.busyCard}>
+          <ActivityIndicator color={colors.accentText} size="large" />
+          <Text style={[type.heading, styles.busyTitle]}>{busy}</Text>
+          <GenerationProgressBar reducedMotion={reducedMotion} />
+          <Text style={[type.small, { textAlign: "center" }]}>
+            Esto puede tardar un poco según el tamaño del material.
+          </Text>
+        </Card>
       </Screen>
     );
   }
@@ -132,10 +181,11 @@ export default function CrearConIA() {
                     accessibilityState={{ selected: active }}
                     key={s.key}
                     onPress={() => setSource(s.key)}
-                    style={({ pressed }) => [
+                    style={({ pressed, hovered }) => [
                       styles.sourceTile,
                       active && styles.sourceTileActive,
-                      pressed && { opacity: 0.7 },
+                      hovered && !active && styles.sourceTileHover,
+                      pressed && { opacity: 0.78, transform: [{ scale: 0.98 }] },
                     ]}
                   >
                     <Feather
@@ -238,7 +288,12 @@ export default function CrearConIA() {
           </View>
 
         </Collapsible>
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {error ? (
+          <View accessibilityRole="alert" style={styles.errorBox}>
+            <Feather name="alert-triangle" size={16} color={colors.danger} />
+            <Text style={styles.error}>{error}</Text>
+          </View>
+        ) : null}
       </ScrollView>
     </Screen>
   );
@@ -265,13 +320,19 @@ const styles = StyleSheet.create({
   sourceTile: {
     flex: 1,
     minWidth: 0,
+    minHeight: 72,
     alignItems: "center",
+    justifyContent: "center",
     gap: spacing.xs,
     paddingVertical: spacing.md,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.cardBorder,
     backgroundColor: colors.surfaceHigh,
+  },
+  sourceTileHover: {
+    borderColor: colors.cardBorderHover,
+    backgroundColor: "#202432",
   },
   sourceTileActive: {
     borderColor: colors.accent,
@@ -282,7 +343,43 @@ const styles = StyleSheet.create({
     ...font(600),
     color: colors.textMuted,
   },
+  busyCard: {
+    width: "100%",
+    maxWidth: 420,
+    alignItems: "center",
+    gap: spacing.md,
+    padding: spacing.lg,
+  },
+  busyTitle: {
+    fontSize: 18,
+    textAlign: "center",
+  },
+  progressTrack: {
+    width: "100%",
+    maxWidth: 260,
+    height: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.track,
+    overflow: "hidden",
+  },
+  progressBand: {
+    width: 110,
+    height: "100%",
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+  },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: "rgba(229,72,77,0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(229,72,77,0.35)",
+  },
   error: {
+    flex: 1,
     color: colors.danger,
     fontSize: 14,
     lineHeight: 20,

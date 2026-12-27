@@ -299,6 +299,7 @@ export default function Preseleccion() {
               }
               kind="primary"
               onPress={save}
+              busy={saving}
               disabled={(!deckId && (!createNewDeck || !newDeckName.trim())) || keptCount === 0 || saving || !locationsLoaded || (createNewDeck && !deckId && folderId != null && !folders.some((f) => f.id === folderId))}
             />
       </View>

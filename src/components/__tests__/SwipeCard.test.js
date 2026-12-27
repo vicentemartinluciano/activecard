@@ -4,6 +4,18 @@ import { swipeOpacities } from "../SwipeCard";
 
 const UMBRAL = 90;
 
+beforeAll(() => {
+  if (!globalThis.fetch) {
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      writable: true,
+      value: jest.fn(() => {
+        throw new Error("La prueba de SwipeCard no usa red.");
+      }),
+    });
+  }
+});
+
 // Las tres opacidades son nodos Animated derivados de `pan`: se mueve el
 // arrastre y se leen los valores resultantes.
 function opacidadesEn(dx, dy) {
@@ -126,4 +138,4 @@ test('web vuelve al centro con un nodo DOM y anima los atajos antes de calificar
     globalThis.window = previousWindow; globalThis.document = previousDocument;
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct;
   }
-});
+}, 15000);

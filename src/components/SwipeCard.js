@@ -3,15 +3,25 @@
 // Animated de RN core (compatible con Android y web, sin worklets).
 
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Animated, PanResponder, Platform, StyleSheet, Text, useWindowDimensions } from "react-native";
+import { Animated, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions } from "react-native";
 
-import { colors, font, radius, ratingColors } from "../theme";
+import { colors, font, radius, ratingColors, tabular } from "../theme";
 import { createStudyMouseDrag, studyDragDirection } from '../lib/studyMouseDrag';
 import { createStudyMotion } from '../lib/studyMotion';
 import { focusStudyCard } from '../lib/studyKeyboard';
 import { StudyInteractionContext } from './StudyInteractionContext';
 
 const SWIPE_THRESHOLD = 90;
+
+function triggerThresholdHaptic() {
+  if (Platform.OS === "web") return;
+  try {
+    const Haptics = require("expo-haptics");
+    Haptics?.selectionAsync?.().catch?.(() => {});
+  } catch {
+    // Opcional en entornos sin módulo nativo.
+  }
+}
 
 // Opacidad de cada señal ("La sabía" / "No la sabía" / "Más o menos") a partir
 // del arrastre. Antes cada una salía suelta de su propio eje, así que un
@@ -70,13 +80,14 @@ export function swipeOpacities(pan, threshold = SWIPE_THRESHOLD) {
   };
 }
 
-export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeStart }) {
+export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeRight, onSwipeUp, onSwipeStart, intervals = null }) {
   const { width, height } = useWindowDimensions();
   const pan = useRef(new Animated.ValueXY()).current;
   const frameRef = useRef(null);
   const webFrameRef = useRef(null);
   const motion = useRef(null);
   const mouse = useRef(null);
+  const crossedRef = useRef(null);
   const [armed, setArmed] = useState(false);
   const [error, setError] = useState('');
 
@@ -126,7 +137,12 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
   // escriban el mismo Animated.Value en web después de soltar el gesto.
   if (!motion.current) motion.current = createStudyMotion({
     animate: (toValue, duration, done) => {
-      const animation = Animated.timing(pan, { toValue, duration, useNativeDriver: Platform.OS !== 'web' });
+      const animation = Animated.timing(pan, {
+        toValue,
+        duration,
+        ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+        useNativeDriver: Platform.OS !== 'web',
+      });
       animation.start(done);
       return animation;
     },
@@ -149,6 +165,7 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
   const release = (rating) => { swipe(rating).catch(() => {}); };
   useImperativeHandle(ref, () => ({ swipe, isBusy: motion.current.isBusy }));
   useEffect(() => {
+    crossedRef.current = null;
     motion.current.reset();
     mouse.current?.reset();
     setError('');
@@ -191,13 +208,26 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
       !nestedInteraction.current && !motion.current.isBusy() && (
         (Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy)) ||
         (g.dy < -12 && Math.abs(g.dy) > Math.abs(g.dx))),
-    onPanResponderMove: (_, gesture) => motion.current.move(gesture),
+    onPanResponderMove: (_, gesture) => {
+      const dir = studyDragDirection(gesture.dx, gesture.dy, SWIPE_THRESHOLD);
+      if (dir && dir !== crossedRef.current && (dir !== 'hard' || latest.current.onSwipeUp)) {
+        crossedRef.current = dir;
+        triggerThresholdHaptic();
+      } else if (!dir && crossedRef.current) {
+        crossedRef.current = null;
+      }
+      motion.current.move(gesture);
+    },
     onPanResponderRelease: (_, gesture) => {
+      crossedRef.current = null;
       const direction = studyDragDirection(gesture.dx, gesture.dy);
       if (direction) release(direction);
       else motion.current.cancel();
     },
-    onPanResponderTerminate: () => motion.current.cancel(),
+    onPanResponderTerminate: () => {
+      crossedRef.current = null;
+      motion.current.cancel();
+    },
   });
 
   const rotate = pan.x.interpolate({
@@ -211,10 +241,24 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
     middle: middleOpacity,
   } = swipeOpacities(pan);
 
+  const a11yActions = Platform.OS === 'web' ? undefined : [
+    { name: 'good', label: 'La sabía' },
+    { name: 'again', label: 'No la sabía' },
+    ...(onSwipeUp ? [{ name: 'hard', label: 'Más o menos' }] : []),
+  ];
+  const onA11yAction = (event) => {
+    const name = event?.nativeEvent?.actionName;
+    if (name === 'good' || name === 'again' || (name === 'hard' && onSwipeUp)) {
+      release(name);
+    }
+  };
+
   const card = (
     <Animated.View
       ref={frameRef}
       {...(Platform.OS === 'web' ? {} : responder.current.panHandlers)}
+      accessibilityActions={a11yActions}
+      onAccessibilityAction={Platform.OS === 'web' ? undefined : onA11yAction}
       style={[
         styles.container,
         { transform: [{ translateX: pan.x }, { translateY: pan.y }, { rotate }] },
@@ -227,16 +271,25 @@ export default function SwipeCard({ ref, cardId, children, onSwipeLeft, onSwipeR
         style={[styles.badge, styles.badgeRight, { opacity: knewOpacity }]}
       >
         <Text style={[styles.badgeText, { color: ratingColors.good }]}>La sabía</Text>
+        {intervals?.good ? (
+          <Text style={[styles.badgeInterval, { color: ratingColors.good }]}>{intervals.good}</Text>
+        ) : null}
       </Animated.View>
       <Animated.View
         pointerEvents="none"
         style={[styles.badge, styles.badgeLeft, { opacity: forgotOpacity }]}
       >
         <Text style={[styles.badgeText, { color: ratingColors.again }]}>No la sabía</Text>
+        {intervals?.again ? (
+          <Text style={[styles.badgeInterval, { color: ratingColors.again }]}>{intervals.again}</Text>
+        ) : null}
       </Animated.View>
       {onSwipeUp ? (
         <Animated.View pointerEvents="none" style={[styles.badgeUp, { opacity: middleOpacity }]}>
           <Text style={[styles.badgeText, { color: ratingColors.hard }]}>Más o menos</Text>
+          {intervals?.hard ? (
+            <Text style={[styles.badgeInterval, { color: ratingColors.hard }]}>{intervals.hard}</Text>
+          ) : null}
         </Animated.View>
       ) : null}
       {children}
@@ -290,5 +343,14 @@ const styles = StyleSheet.create({
     ...font(800),
     fontSize: 22,
     letterSpacing: 0.3,
+    textAlign: "center",
+  },
+  badgeInterval: {
+    ...font(600),
+    ...tabular,
+    fontSize: 12,
+    marginTop: 2,
+    textAlign: "center",
+    opacity: 0.9,
   },
 });

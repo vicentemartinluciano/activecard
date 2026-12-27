@@ -29,7 +29,7 @@ export default function CardActions({ card, onClose, onDelete, onMove, onSuspend
       <Text numberOfLines={4} style={type.body}>{toPlainText(deleting?.front || '') || 'Tarjeta sin completar'}</Text>
       <Text style={type.small}>{deleting?.id === 'new' ? 'Se descartará este borrador local.' : 'Se eliminarán la tarjeta y su historial de repaso. No se puede deshacer.'}</Text>
       {!!error && <Text accessibilityRole="alert" style={[type.small, { color: colors.danger }]}>{error}</Text>}
-      <View style={{ flexDirection: 'row', gap: spacing.sm }}><Button label="Cancelar" kind="ghost" disabled={busy} onPress={() => setDeleting(null)} /><Button label={busy ? 'Eliminando…' : deleting?.id === 'new' ? 'Descartar' : 'Eliminar tarjeta'} kind="danger" disabled={busy} onPress={remove} /></View>
+      <View style={{ flexDirection: 'row', gap: spacing.sm }}><Button label="Cancelar" kind="ghost" disabled={busy} onPress={() => setDeleting(null)} /><Button label={busy ? 'Eliminando…' : deleting?.id === 'new' ? 'Descartar' : 'Eliminar tarjeta'} kind="danger" busy={busy} disabled={busy} onPress={remove} /></View>
     </ActionSheet>
     <CardMoveSheet visible={!!moving} card={moving} onClose={() => setMoving(null)} onMove={(targetId) => onMove(moving, targetId)} />
   </>;

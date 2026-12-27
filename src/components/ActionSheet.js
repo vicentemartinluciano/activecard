@@ -3,28 +3,49 @@
 
 import Feather from "@expo/vector-icons/Feather";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Animated, Easing, Keyboard, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
+import { useReducedMotion } from "./useReducedMotion";
 import { colors, radius, spacing, type } from "../theme";
+
+const NATIVE_DRIVER = Platform.OS !== "web";
+const MENU_WIDTH = 280;
+
+export function computeAnchoredPosition(rect, viewportWidth, viewportHeight) {
+  if (!rect) return null;
+  const openUpward = rect.top > viewportHeight * 0.5;
+  const alignRight = rect.left > viewportWidth - (MENU_WIDTH + 20);
+  const left = Math.max(12, Math.min(alignRight ? rect.right - MENU_WIDTH : rect.left, viewportWidth - MENU_WIDTH - 12));
+  const vertical = openUpward
+    ? { bottom: Math.max(12, viewportHeight - rect.top + 8) }
+    : { top: Math.max(12, Math.min(rect.bottom + 8, Math.max(12, viewportHeight - 160))) };
+  return {
+    left,
+    ...vertical,
+    openUpward,
+    transformOrigin: `${openUpward ? "bottom" : "top"} ${alignRight ? "right" : "left"}`,
+  };
+}
 
 export default function ActionSheet({ visible, onClose, title, options = [], children, anchorRef, closeOnSelect = true, floating = options.length > 0 && !children }) {
   const anchored = Platform.OS === 'web' && !!anchorRef;
   const { height } = useWindowDimensions();
   const entry = useRef(new Animated.Value(0)).current;
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const reducedMotion = useReducedMotion();
   const [anchor, setAnchor] = useState(null);
+  const [focusedOption, setFocusedOption] = useState(null);
+
   useEffect(() => {
-    let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((value) => { if (alive) setReducedMotion(value); });
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
-    return () => { alive = false; subscription.remove(); };
-  }, []);
-  useEffect(() => {
-    if (!visible) { entry.setValue(0); return; }
-    if (reducedMotion) { entry.setValue(1); return; }
-    const animation = Animated.timing(entry, { toValue: 1, duration: 180, useNativeDriver: Platform.OS !== 'web' });
+    if (!visible) { entry.setValue(0); setFocusedOption(null); return undefined; }
+    if (reducedMotion || typeof Animated?.timing !== "function") { entry.setValue(1); return undefined; }
+    const animation = Animated.timing(entry, {
+      toValue: 1,
+      duration: 165,
+      ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+      useNativeDriver: NATIVE_DRIVER,
+    });
     animation.start();
-    return () => animation.stop();
+    return () => animation.stop?.();
   }, [visible, reducedMotion, entry]);
   useEffect(() => {
     if (!visible || Platform.OS !== 'web') return;
@@ -35,7 +56,9 @@ export default function ActionSheet({ visible, onClose, title, options = [], chi
   useEffect(() => {
     if (!visible || !anchored) return;
     const rect = anchorRef.current?.getBoundingClientRect?.();
-    if (rect) setAnchor({ left: Math.max(12, Math.min(rect.left, window.innerWidth - 292)), bottom: Math.max(12, window.innerHeight - rect.top + 8) });
+    if (rect) {
+      setAnchor(computeAnchoredPosition(rect, window.innerWidth, window.innerHeight));
+    }
     const dismiss = () => onClose();
     window.addEventListener('resize', dismiss);
     return () => { window.removeEventListener('resize', dismiss); };
@@ -59,6 +82,17 @@ export default function ActionSheet({ visible, onClose, title, options = [], chi
     };
   }, []);
 
+  const anchorOffsetY = anchored ? (anchor?.openUpward ? 6 : -6) : 10;
+  const anchorPositionStyle = anchored && anchor
+    ? {
+        position: 'absolute',
+        width: MENU_WIDTH,
+        left: anchor.left,
+        ...(anchor.bottom != null ? { bottom: anchor.bottom } : { top: anchor.top }),
+        ...(Platform.OS === 'web' ? { transformOrigin: anchor.transformOrigin } : {}),
+      }
+    : null;
+
   return (
     <Modal
       transparent
@@ -68,7 +102,21 @@ export default function ActionSheet({ visible, onClose, title, options = [], chi
       statusBarTranslucent
     >
       <Pressable style={[styles.backdrop, floating && { justifyContent: 'center', padding: spacing.md }, anchored && { backgroundColor: 'transparent', padding: 0 }]} onPress={onClose}>
-        <Animated.View style={{ alignSelf: 'center', width: '100%', maxWidth: floating || anchored ? 320 : 480, flexShrink: 1, marginBottom: kbHeight, opacity: entry, transform: [{ translateY: entry.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }, { scale: entry.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) }], ...(anchored ? { position: 'absolute', width: 280, ...anchor } : {}) }}>
+        <Animated.View
+          style={{
+            alignSelf: 'center',
+            width: '100%',
+            maxWidth: floating || anchored ? 320 : 480,
+            flexShrink: 1,
+            marginBottom: anchored ? 0 : kbHeight,
+            opacity: entry,
+            transform: [
+              { translateY: entry.interpolate({ inputRange: [0, 1], outputRange: [anchorOffsetY, 0] }) },
+              { scale: entry.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) },
+            ],
+            ...(anchorPositionStyle || (anchored ? { position: 'absolute', width: MENU_WIDTH } : {})),
+          }}
+        >
         <Pressable accessibilityRole={anchored ? 'menu' : undefined} accessibilityViewIsModal onAccessibilityEscape={onClose} style={[styles.sheet, { maxHeight: Math.max(80, height - kbHeight - spacing.lg * 2) }, floating && { borderRadius: 18 }, anchored && { padding: 14, borderRadius: 16, backgroundColor: colors.surfaceCard, boxShadow: '0 14px 40px rgba(0,0,0,0.58)' }]} onPress={() => {}}>
           {!anchored && !floating && <View style={styles.handle} />}
           {title ? <Text style={[styles.title, anchored && { fontSize: 13, color: colors.textMuted, marginBottom: 4 }]}>{title}</Text> : null}
@@ -78,8 +126,16 @@ export default function ActionSheet({ visible, onClose, title, options = [], chi
               key={opt.label}
               disabled={opt.disabled}
               accessibilityState={{ disabled: !!opt.disabled }}
+              onFocus={(event) => {
+                if (Platform.OS === 'web' && event.currentTarget?.matches?.(':focus-visible')) {
+                  setFocusedOption(opt.label);
+                }
+              }}
+              onBlur={() => setFocusedOption((prev) => (prev === opt.label ? null : prev))}
+              onPointerDown={() => setFocusedOption(null)}
               style={({ pressed, hovered }) => [
                 styles.option,
+                Platform.OS === 'web' && focusedOption === opt.label && styles.optionFocus,
                 hovered && !opt.disabled && styles.optionHover,
                 pressed && { opacity: 0.75 },
                 opt.disabled && { opacity: 0.4 },
@@ -159,5 +215,11 @@ const styles = StyleSheet.create({
   },
   optionHover: {
     backgroundColor: colors.surfaceHigh,
+  },
+  optionFocus: {
+    outlineStyle: "solid",
+    outlineWidth: 2,
+    outlineColor: colors.accentText,
+    outlineOffset: 1,
   },
 });

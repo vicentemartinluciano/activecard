@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import StarField from "../components/StarField";
 import { Stack, useFocusEffect, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 import ChatAuditor from "../components/ChatAuditor";
@@ -21,6 +21,7 @@ import { getCard, reviewCard, setCardStarred, snapshotFsrs, undoReview } from ".
 import { listDecks } from "../db/decks";
 import { getDailyQueue } from "../db/reviewQueue";
 import { syncReviewReminder } from "../lib/notifications";
+import { previewIntervals } from "../lib/scheduler";
 import { focusStudyCard } from "../lib/studyKeyboard";
 import { buildFailedRound } from "../lib/studySession";
 import { loadStudySoundsEnabled, playStudySound, warmStudySounds } from "../lib/studySounds";
@@ -213,6 +214,10 @@ export default function Repaso() {
 
   const sessionComplete = status === "studying" && round.length > 0 && index >= round.length;
   const activeCard = status === "studying" && index < round.length ? round[index] : null;
+  const activeIntervals = useMemo(
+    () => (activeCard ? previewIntervals(activeCard) : null),
+    [activeCard]
+  );
   const referenceNotes = useDeckReferenceNotes(activeCard?.deck_id, notesRefreshKey);
   const fullscreen = useStudyFullscreen();
   const keyboardError = useStudyKeyboard({
@@ -347,6 +352,7 @@ export default function Repaso() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Deshacer calificación anterior"
+          accessibilityState={{ disabled: history.length === 0 }}
           onPress={undo}
           disabled={history.length === 0}
           hitSlop={6}
@@ -396,6 +402,7 @@ export default function Repaso() {
           <SwipeCard
             ref={swipeRef}
             cardId={card.id}
+            intervals={activeIntervals}
             onSwipeStart={(rating) => playStudySound(rating)}
             onSwipeLeft={() => grade("again")}
             onSwipeRight={() => grade("good")}
@@ -412,10 +419,16 @@ export default function Repaso() {
               }}
               starred={!!card.starred}
               onToggleStar={async () => {
-                const v = card.starred ? 0 : 1;
-                await setCardStarred(card.id, v);
-                if (v === 1) playStudySound("star");
+                const prev = card.starred ? 1 : 0;
+                const v = prev ? 0 : 1;
                 setRound((r) => r.map((c) => (c.id === card.id ? { ...c, starred: v } : c)));
+                if (v === 1) playStudySound("star");
+                if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
+                try {
+                  await setCardStarred(card.id, v);
+                } catch {
+                  setRound((r) => r.map((c) => (c.id === card.id ? { ...c, starred: prev } : c)));
+                }
               }}
               gymArmed={gymArmed}
               onToggleGym={() => {
@@ -449,7 +462,7 @@ export default function Repaso() {
       ) : null}
       {gymArmed ? (
         <Text style={[type.small, styles.hint]}>
-          ⚡ Al calificar esta tarjeta se abre el Gimnasio Mental.
+          Al calificar esta tarjeta se abre el Gimnasio Mental.
         </Text>
       ) : null}
       <ReferenceNotesSheet
@@ -481,8 +494,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   topIconBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: radius.pill,
     alignItems: "center",
     justifyContent: "center",
@@ -521,13 +534,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   leechHint: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "center",
     gap: 6,
     marginTop: spacing.sm,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: "rgba(158,110,222,0.35)",

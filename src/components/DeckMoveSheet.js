@@ -56,7 +56,7 @@ export default function DeckMoveSheet({ visible, deckId = null, targetFolderId =
         {deck && <View style={{ gap: 4 }}><Text style={type.body}>{deck.name}</Text><Text style={type.small}>Desde: {locationLabel(folders, deck.folder_id)}</Text></View>}
         <LocationBrowser folders={folders} value={destination} onChange={setDestination} disabled={busy} />
         <Text style={type.small}>Se moverá a: {locationLabel(folders, destination)}</Text>
-        <Button label={busy ? 'Moviendo…' : 'Mover aquí'} kind="primary" disabled={busy || !deck || (deck.folder_id ?? null) === destination || destination != null && !folders.some((folder) => folder.id === destination)} onPress={move} />
+        <Button label={busy ? 'Moviendo…' : 'Mover aquí'} kind="primary" busy={busy} disabled={busy || !deck || (deck.folder_id ?? null) === destination || destination != null && !folders.some((folder) => folder.id === destination)} onPress={move} />
       </>}
       {!!error && <Text accessibilityRole="alert" style={[type.small, { color: colors.danger }]}>{error}</Text>}
       <Button label="Cancelar" disabled={busy} onPress={onClose} />

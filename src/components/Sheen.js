@@ -18,12 +18,15 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 
 import { layout } from "../theme";
+import { useAppActive, useReducedMotion } from "./useReducedMotion";
 
 const CICLO = 7000; // ms por barrido — lento a propósito
 const ANCHO_RATIO = 0.5; // la banda mide la mitad del ancho del contenedor
 const INCLINACION = 18; // grados
 
 export default function Sheen({ disabled = false, radius = 0 }) {
+  const appActive = useAppActive();
+  const reducedMotion = useReducedMotion();
   const { width: anchoVentana } = useWindowDimensions();
   // Arranca con una estimación y `onLayout` la corrige. El fallback NO es
   // opcional: hay entornos donde el ResizeObserver detrás de onLayout no emite
@@ -31,9 +34,10 @@ export default function Sheen({ disabled = false, radius = 0 }) {
   // quedaba invisible para siempre en vez de solo mal medido.
   const [ancho, setAncho] = useState(Math.min(anchoVentana, layout.maxWidth));
   const progress = useRef(new Animated.Value(0)).current;
+  const paused = disabled || !appActive || reducedMotion;
 
   useEffect(() => {
-    if (disabled || !ancho) {
+    if (paused || !ancho) {
       progress.setValue(0);
       return undefined;
     }
@@ -49,7 +53,9 @@ export default function Sheen({ disabled = false, radius = 0 }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [disabled, ancho, progress]);
+  }, [paused, ancho, progress]);
+
+  if (reducedMotion) return null;
 
   const banda = Math.max(1, ancho * ANCHO_RATIO);
   const translateX = progress.interpolate({

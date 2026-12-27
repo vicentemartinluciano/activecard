@@ -7,6 +7,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, Platform, StyleSheet, View } from "react-native";
 
+import { useReducedMotion } from "./useReducedMotion";
 import { colors, radius } from "../theme";
 
 const NATIVE_DRIVER = Platform.OS !== "web";
@@ -19,6 +20,7 @@ export default function ProgressBar({
   style,
   animated = true,
 }) {
+  const reducedMotion = useReducedMotion();
   const numeric = Number(pct);
   const clamped = Number.isFinite(numeric) ? Math.max(0, Math.min(100, numeric)) : 0;
   const [trackWidth, setTrackWidth] = useState(0);
@@ -35,7 +37,7 @@ export default function ProgressBar({
     }
     if (prevClamped.current === clamped) return undefined;
     prevClamped.current = clamped;
-    if (!animated || trackWidth <= 0) {
+    if (!animated || reducedMotion || trackWidth <= 0) {
       progress.stopAnimation();
       progress.setValue(clamped);
       return undefined;
@@ -48,7 +50,7 @@ export default function ProgressBar({
     });
     anim.start();
     return () => anim.stop();
-  }, [clamped, animated, trackWidth, progress]);
+  }, [clamped, animated, reducedMotion, trackWidth, progress]);
 
   const fillGlow = clamped > 0 ? glowStyle : null;
 

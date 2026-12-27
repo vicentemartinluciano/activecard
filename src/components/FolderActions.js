@@ -42,7 +42,7 @@ export default function FolderActions({ folder, folders, onClose, onChanged, onD
         <Text style={type.small}>Se moverá a {locationLabel(folders, destination)}</Text>
       </>}
       {!!error && <Text accessibilityRole="alert" style={[type.small, { color: colors.danger }]}>{error}</Text>}
-      <View style={{ flexDirection: 'row', gap: spacing.sm }}><Button label="Cancelar" kind="ghost" disabled={busy} onPress={() => setMode(null)} /><Button label={busy ? 'Guardando…' : mode === 'rename' ? 'Guardar nombre' : 'Mover aquí'} kind="primary" disabled={busy || (mode === 'rename' ? !name.trim() : !valid)} onPress={submit} /></View>
+      <View style={{ flexDirection: 'row', gap: spacing.sm }}><Button label="Cancelar" kind="ghost" disabled={busy} onPress={() => setMode(null)} /><Button label={busy ? 'Guardando…' : mode === 'rename' ? 'Guardar nombre' : 'Mover aquí'} kind="primary" busy={busy} disabled={busy || (mode === 'rename' ? !name.trim() : !valid)} onPress={submit} /></View>
     </ActionSheet>
     <ConfirmDeleteSheet visible={mode === 'delete'} name={target?.name || ''} description="Los mazos quedan sueltos y las subcarpetas suben al nivel anterior." onClose={() => setMode(null)} onConfirm={async () => { await deleteFolder(target.id); await onDeleted?.(target); await onChanged?.(); }} />
   </>;

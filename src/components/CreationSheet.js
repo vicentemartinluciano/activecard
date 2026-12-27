@@ -55,7 +55,7 @@ export default function CreationSheet({ kind, folderId = null, onClose }) {
         {step === 'ia' && <Text style={type.small}>Revisás las propuestas antes de crear el mazo y guardar sus tarjetas.</Text>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
           <Button label="Cancelar" disabled={busy} onPress={onClose} />
-          <Button label={busy ? 'Preparando…' : step === 'ia' ? 'Continuar con IA' : 'Crear y abrir'} kind="primary" disabled={busy || !loaded || step !== 'ia' && !name.trim()} onPress={() => submit()} />
+          <Button label={busy ? 'Preparando…' : step === 'ia' ? 'Continuar con IA' : 'Crear y abrir'} kind="primary" busy={busy} disabled={busy || !loaded || step !== 'ia' && !name.trim()} onPress={() => submit()} />
         </View>
       </>}
       {!!error && <Text accessibilityRole="alert" style={[type.small, { color: colors.danger }]}>{error}</Text>}

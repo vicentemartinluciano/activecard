@@ -9,9 +9,33 @@ import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, View, us
 
 import RichText from "./RichText";
 import { StudyInteractionContext } from "./StudyInteractionContext";
+import { useReducedMotion } from "./useReducedMotion";
 import { colors, radius, spacing, textColors, type } from "../theme";
 import { isStudyControl } from "../lib/studyControls";
 import { focusStudyCard } from "../lib/studyKeyboard";
+
+const NATIVE_DRIVER = Platform.OS !== "web";
+
+function triggerPulse(value, reducedMotion) {
+  if (reducedMotion || typeof Animated?.sequence !== "function" || typeof Animated?.timing !== "function") {
+    return;
+  }
+  value.setValue(1);
+  Animated.sequence([
+    Animated.timing(value, {
+      toValue: 1.22,
+      duration: 85,
+      ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+      useNativeDriver: NATIVE_DRIVER,
+    }),
+    Animated.timing(value, {
+      toValue: 1,
+      duration: 105,
+      ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+      useNativeDriver: NATIVE_DRIVER,
+    }),
+  ]).start();
+}
 
 // RN Web convierte Pressable + role button en BUTTON. La superficie contiene
 // otros botones, por lo que usamos un DIV accesible para evitar HTML anidado
@@ -48,6 +72,7 @@ export default function FlipCard({
   onEdit,
 }) {
   const { height } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
   const interactionRef = useContext(StudyInteractionContext);
   const handleFlip = (event) => {
     if (interactionRef?.current || interactionRef?.suppressFlipUntil > Date.now()) return;
@@ -62,9 +87,23 @@ export default function FlipCard({
     if (frame) focusStudyCard(frame, null);
   };
   const scaleX = useRef(new Animated.Value(1)).current;
+  const starPulse = useRef(new Animated.Value(1)).current;
+  const gymPulse = useRef(new Animated.Value(1)).current;
+  const prevStarred = useRef(!!starred);
+  const prevGym = useRef(!!gymArmed);
   const [showBack, setShowBack] = useState(flipped);
   const scrollRef = useRef(null);
   const prevCardId = useRef(cardId);
+
+  useEffect(() => {
+    if (!prevStarred.current && starred) triggerPulse(starPulse, reducedMotion);
+    prevStarred.current = !!starred;
+  }, [starred, starPulse, reducedMotion]);
+
+  useEffect(() => {
+    if (!prevGym.current && gymArmed) triggerPulse(gymPulse, reducedMotion);
+    prevGym.current = !!gymArmed;
+  }, [gymArmed, gymPulse, reducedMotion]);
 
   // Un solo efecto para evitar carreras entre "cambió la tarjeta" y "giro".
   // - Nueva tarjeta (sin `key`, este componente ya NO se remonta): resetear al
@@ -81,10 +120,16 @@ export default function FlipCard({
       return;
     }
     if (showBack === flipped) return;
+    if (reducedMotion || typeof Animated?.timing !== "function") {
+      scaleX.setValue(1);
+      setShowBack(flipped);
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
     const half = (to) => Animated.timing(scaleX, {
       toValue: to,
       duration: 120,
-      useNativeDriver: true,
+      useNativeDriver: NATIVE_DRIVER,
       easing: to === 0 ? Easing.in(Easing.cubic) : Easing.out(Easing.cubic),
     });
     half(0).start(({ finished }) => {
@@ -94,7 +139,7 @@ export default function FlipCard({
       half(1).start();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cardId, flipped, showBack]);
+  }, [cardId, flipped, showBack, reducedMotion]);
 
   const faceText = showBack ? back : front;
   const Surface = Platform.OS === 'web' ? WebFlipSurface : Pressable;
@@ -151,14 +196,20 @@ export default function FlipCard({
                   onToggleStar(event);
                   returnStudyFocus(event);
                 }}
-                hitSlop={2}
-                style={styles.star}
+                hitSlop={4}
+                style={({ pressed, hovered }) => [
+                  styles.star,
+                  hovered && styles.actionHover,
+                  pressed && styles.actionPressed,
+                ]}
               >
-                {starred ? (
-                  <FontAwesome name="star" size={20} color="#FFC53D" />
-                ) : (
-                  <Feather name="star" size={20} color={colors.textMuted} />
-                )}
+                <Animated.View style={{ transform: [{ scale: starPulse }] }}>
+                  {starred ? (
+                    <FontAwesome name="star" size={20} color="#FFC53D" />
+                  ) : (
+                    <Feather name="star" size={20} color={colors.textMuted} />
+                  )}
+                </Animated.View>
               </Pressable>
             ) : null}
             {onToggleGym ? (
@@ -171,21 +222,38 @@ export default function FlipCard({
                   onToggleGym(event);
                   returnStudyFocus(event);
                 }}
-                hitSlop={2}
-                style={styles.gym}
+                hitSlop={4}
+                style={({ pressed, hovered }) => [
+                  styles.gym,
+                  hovered && styles.actionHover,
+                  pressed && styles.actionPressed,
+                ]}
               >
-                <Feather
-                  name="zap"
-                  size={20}
-                  color={gymArmed ? textColors.violeta : colors.textMuted}
-                />
+                <Animated.View style={{ transform: [{ scale: gymPulse }] }}>
+                  <Feather
+                    name="zap"
+                    size={20}
+                    color={gymArmed ? textColors.violeta : colors.textMuted}
+                  />
+                </Animated.View>
               </Pressable>
             ) : null}
             {/* Lápiz de edición: esquina superior IZQUIERDA (la estrella y el rayo
                 van a la derecha). Abre el editor de la tarjeta sin salir del
                 estudio. Mismo patrón absoluto: el tap no dispara flip ni swipe. */}
             {onEdit ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Editar tarjeta" dataSet={{ studyAction: 'edit' }} onPress={onEdit} hitSlop={2} style={styles.edit}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Editar tarjeta"
+                dataSet={{ studyAction: 'edit' }}
+                onPress={onEdit}
+                hitSlop={4}
+                style={({ pressed, hovered }) => [
+                  styles.edit,
+                  hovered && styles.actionHover,
+                  pressed && styles.actionPressed,
+                ]}
+              >
                 <Feather name="edit-2" size={20} color={colors.textMuted} />
               </Pressable>
             ) : null}
@@ -225,34 +293,44 @@ const styles = StyleSheet.create({
       : {}),
   },
   star: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     position: "absolute",
-    top: spacing.sm,
-    right: spacing.sm,
+    top: spacing.xs + 2,
+    right: spacing.xs + 2,
     zIndex: 2,
   },
   gym: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     position: "absolute",
-    top: spacing.sm,
-    right: spacing.sm + 48,
+    top: spacing.xs + 2,
+    right: spacing.xs + 50,
     zIndex: 2,
   },
   edit: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     position: "absolute",
-    top: spacing.sm,
-    left: spacing.sm,
+    top: spacing.xs + 2,
+    left: spacing.xs + 2,
     zIndex: 2,
+  },
+  actionHover: {
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  actionPressed: {
+    transform: [{ scale: 0.92 }],
+    opacity: 0.8,
   },
   textBox: {
     flex: 1,

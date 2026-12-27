@@ -1,10 +1,11 @@
 // Primitivas de UI compartidas — mantienen la estética minimalista consistente.
 
 import Feather from "@expo/vector-icons/Feather";
-import { forwardRef, useRef, useState } from "react";
+import { forwardRef, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Animated,
+  Easing,
   Platform,
   Pressable,
   StyleSheet,
@@ -16,7 +17,10 @@ import {
 
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useReducedMotion } from "./useReducedMotion";
 import { colors, control, font, layout, radius, spacing, type } from "../theme";
+
+const NATIVE_DRIVER = Platform.OS !== "web";
 
 // El contenedor externo pinta el fondo a todo el ancho y centra el contenido;
 // el interno lo capa a layout.maxWidth (columna tipo móvil en web de escritorio).
@@ -85,32 +89,95 @@ export function Card({ children, onPress, level = "base", style, onLayout, acces
 }
 
 // Píldora semi-transparente para tags, contadores y badges.
-export function Pill({ label, icon, color = colors.textMuted, onPress, style, labelStyle }) {
-  const content = (
-    <>
+function PressablePill({ label, accessibilityLabel, icon, color, onPress, style, labelStyle }) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || (typeof label === "string" ? label : undefined)}
+      onFocus={(event) => setFocused(!!event.currentTarget?.matches?.(":focus-visible"))}
+      onBlur={() => setFocused(false)}
+      onPointerDown={() => setFocused(false)}
+      onPress={onPress}
+      style={({ pressed, hovered }) => [
+        styles.pill,
+        { minHeight: control.minHeight },
+        Platform.OS === "web" && focused && styles.focusRing,
+        hovered && styles.pillHovered,
+        pressed && { opacity: 0.75 },
+        style,
+      ]}
+    >
       {icon ? <Feather name={icon} size={12} color={color} /> : null}
       <Text style={[styles.pillLabel, { color }, labelStyle]}>{label}</Text>
-    </>
+    </Pressable>
   );
+}
+
+export function Pill({ label, accessibilityLabel, icon, color = colors.textMuted, onPress, style, labelStyle }) {
   if (onPress) {
     return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
+      <PressablePill
+        label={label}
+        accessibilityLabel={accessibilityLabel}
+        icon={icon}
+        color={color}
         onPress={onPress}
-        style={({ pressed, hovered }) => [
-          styles.pill,
-          { minHeight: control.minHeight },
-          hovered && styles.pillHovered,
-          pressed && { opacity: 0.75 },
-          style,
-        ]}
-      >
-        {content}
-      </Pressable>
+        style={style}
+        labelStyle={labelStyle}
+      />
     );
   }
-  return <View style={[styles.pill, style]}>{content}</View>;
+  return (
+    <View style={[styles.pill, style]}>
+      {icon ? <Feather name={icon} size={12} color={color} /> : null}
+      <Text style={[styles.pillLabel, { color }, labelStyle]}>{label}</Text>
+    </View>
+  );
+}
+
+function BusySweep({ width }) {
+  const sweep = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!width || typeof Animated?.loop !== "function" || typeof Animated?.timing !== "function") {
+      return undefined;
+    }
+    sweep.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(sweep, {
+        toValue: 1,
+        duration: 950,
+        ...(Easing?.linear ? { easing: Easing.linear } : {}),
+        useNativeDriver: NATIVE_DRIVER,
+      })
+    );
+    loop.start();
+    return () => loop.stop?.();
+  }, [sweep, width]);
+
+  if (!width) return null;
+  const band = Math.max(48, width * 0.45);
+  return (
+    <View pointerEvents="none" style={styles.busySweepWrap}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.busySweepBand,
+          {
+            width: band,
+            transform: [
+              {
+                translateX: sweep.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-band, width + band],
+                }),
+              },
+            ],
+          },
+        ]}
+      />
+    </View>
+  );
 }
 
 // Animated.View externo (scale + style del caller) con Pressable interno:
@@ -124,39 +191,63 @@ export function Pill({ label, icon, color = colors.textMuted, onPress, style, la
 // su propio botón, que si no se lo come el Pressable interno).
 export function Button({
   label,
+  accessibilityLabel,
   onPress,
   onPressIn,
   onPressOut,
   kind = "default",
   size = "md",
   disabled,
+  busy = false,
   style,
   labelStyle,
   halo,
 }) {
   const scale = useRef(new Animated.Value(1)).current;
+  const reducedMotion = useReducedMotion();
   const [focused, setFocused] = useState(false);
+  const [idleWidth, setIdleWidth] = useState(0);
+  const blocked = !!(disabled || busy);
+
   const pressIn = () => {
-    Animated.spring(scale, { toValue: 0.97, useNativeDriver: Platform.OS !== 'web', speed: 48, bounciness: 0 }).start();
+    if (!reducedMotion && !blocked && typeof Animated?.spring === "function") {
+      Animated.spring(scale, { toValue: 0.97, useNativeDriver: NATIVE_DRIVER, speed: 48, bounciness: 0 }).start();
+    }
     onPressIn?.();
   };
   const pressOut = () => {
-    Animated.spring(scale, { toValue: 1, useNativeDriver: Platform.OS !== 'web', speed: 42, bounciness: 2 }).start();
+    if (!reducedMotion && typeof Animated?.spring === "function") {
+      Animated.spring(scale, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 42, bounciness: 2 }).start();
+    } else {
+      scale.setValue(1);
+    }
     onPressOut?.();
   };
 
   return (
-    <Animated.View style={[{ transform: [{ scale }] }, style]}>
+    <Animated.View
+      style={[
+        { transform: [{ scale }] },
+        busy && idleWidth > 0 ? { minWidth: idleWidth } : null,
+        style,
+      ]}
+      onLayout={(event) => {
+        if (busy) return;
+        const nextWidth = Math.ceil(event?.nativeEvent?.layout?.width || 0);
+        if (nextWidth > 0 && nextWidth !== idleWidth) setIdleWidth(nextWidth);
+      }}
+    >
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ disabled: !!disabled }}
-        onFocus={(event) => setFocused(!!event.currentTarget?.matches?.(':focus-visible'))}
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ disabled: blocked, ...(busy ? { busy: true } : {}) }}
+        onFocus={(event) => setFocused(!!event.currentTarget?.matches?.(":focus-visible"))}
         onBlur={() => setFocused(false)}
         onPointerDown={() => setFocused(false)}
-        onPress={onPress}
+        onPress={blocked ? undefined : onPress}
         onPressIn={pressIn}
         onPressOut={pressOut}
-        disabled={disabled}
+        disabled={blocked}
         style={({ pressed, hovered }) => [
           styles.button,
           kind === "primary" && styles.buttonPrimary,
@@ -164,8 +255,8 @@ export function Button({
           kind === "ghost" && styles.buttonGhost,
           kind === "inverse" && styles.buttonInverse,
           size === "lg" && styles.buttonLg,
-          Platform.OS === 'web' && focused && styles.focusRing,
-          hovered && !disabled && (
+          Platform.OS === "web" && focused && styles.focusRing,
+          hovered && !blocked && (
             kind === "primary"
               ? styles.buttonPrimaryHover
               : kind === "inverse"
@@ -176,11 +267,13 @@ export function Button({
                     ? styles.buttonDangerHover
                     : styles.buttonDefaultHover
           ),
-          disabled && { opacity: 0.4 },
-          pressed && { opacity: 0.88 },
-          halo && (pressed || hovered) && !disabled && halo,
+          disabled && !busy && { opacity: 0.4 },
+          busy && { opacity: 0.88 },
+          pressed && !blocked && { opacity: 0.88 },
+          halo && (pressed || hovered) && !blocked && halo,
         ]}
       >
+        {busy && !reducedMotion ? <BusySweep width={idleWidth || 160} /> : null}
         <Text
           style={[
             styles.buttonLabel,
@@ -221,18 +314,23 @@ export const Field = forwardRef(function Field(
   );
 });
 
-export function Chip({ label, active, onPress, style }) {
+export function Chip({ label, accessibilityLabel, active, onPress, style }) {
+  const [focused, setFocused] = useState(false);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel || label}
       accessibilityState={{ selected: !!active }}
+      onFocus={(event) => setFocused(!!event.currentTarget?.matches?.(":focus-visible"))}
+      onBlur={() => setFocused(false)}
+      onPointerDown={() => setFocused(false)}
       onPress={onPress}
       style={({ pressed, hovered }) => [
         styles.chip,
         active && styles.chipActive,
+        Platform.OS === "web" && focused && styles.focusRing,
         hovered && !active && styles.chipHovered,
-        pressed && { opacity: 0.78 },
+        pressed && { opacity: 0.78, transform: [{ scale: 0.97 }] },
         style,
       ]}
     >
@@ -312,7 +410,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
     ...(Platform.OS === 'web' ? { borderRadius: 10, paddingVertical: 10, paddingHorizontal: 20, minHeight: 44 } : {}),
+  },
+  busySweepWrap: {
+    ...StyleSheet.absoluteFillObject,
+    overflow: "hidden",
+  },
+  busySweepBand: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    backgroundColor: "rgba(255,255,255,0.14)",
   },
   buttonDefaultHover: {
     backgroundColor: colors.surfaceHigh,

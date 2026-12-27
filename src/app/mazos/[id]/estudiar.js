@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import StarField from "../../../components/StarField";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 import ConfettiOverlay from "../../../components/ConfettiOverlay";
@@ -21,6 +21,7 @@ import { getCard, listCardsByDeck, reviewCard, setCardStarred, snapshotFsrs, und
 import { listDeckCardsNotReviewedToday } from "../../../db/progress";
 import { listWeakCards } from "../../../db/stats";
 import { syncReviewReminder } from "../../../lib/notifications";
+import { previewIntervals } from "../../../lib/scheduler";
 import { focusStudyCard } from "../../../lib/studyKeyboard";
 import { buildFailedRound, shuffle } from "../../../lib/studySession";
 import { loadStudySoundsEnabled, playStudySound, warmStudySounds } from "../../../lib/studySounds";
@@ -204,10 +205,16 @@ export default function Estudiar() {
   };
 
   const toggleStar = async (card) => {
-    const v = card.starred ? 0 : 1;
-    await setCardStarred(card.id, v);
-    if (v === 1) playStudySound("star");
+    const prev = card.starred ? 1 : 0;
+    const v = prev ? 0 : 1;
     setRound((r) => r.map((c) => (c.id === card.id ? { ...c, starred: v } : c)));
+    if (v === 1) playStudySound("star");
+    if (Platform.OS !== "web") Haptics?.selectionAsync?.().catch?.(() => {});
+    try {
+      await setCardStarred(card.id, v);
+    } catch {
+      setRound((r) => r.map((c) => (c.id === card.id ? { ...c, starred: prev } : c)));
+    }
   };
 
   // Editar la tarjeta actual sin salir del estudio: abre el editor existente y
@@ -252,6 +259,10 @@ export default function Estudiar() {
 
   const sessionComplete = status === "studying" && round.length > 0 && index >= round.length;
   const activeCard = status === "studying" && index < round.length ? round[index] : null;
+  const activeIntervals = useMemo(
+    () => (activeCard ? previewIntervals(activeCard) : null),
+    [activeCard]
+  );
   const referenceNotes = useDeckReferenceNotes(activeCard?.deck_id || (!esDebiles && deckId ? deckId : null), notesRefreshKey);
   const fullscreen = useStudyFullscreen();
   const keyboardError = useStudyKeyboard({
@@ -386,6 +397,7 @@ export default function Estudiar() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Deshacer calificación anterior"
+          accessibilityState={{ disabled: history.length === 0 }}
           onPress={undo}
           disabled={history.length === 0}
           hitSlop={6}
@@ -435,6 +447,7 @@ export default function Estudiar() {
           <SwipeCard
             ref={swipeRef}
             cardId={card.id}
+            intervals={activeIntervals}
             onSwipeStart={(rating) => playStudySound(rating)}
             onSwipeLeft={() => grade("again")}
             onSwipeRight={() => grade("good")}
@@ -511,8 +524,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   topIconBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: radius.pill,
     alignItems: "center",
     justifyContent: "center",
@@ -551,13 +564,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   leechHint: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "center",
     gap: 6,
     marginTop: spacing.sm,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: "rgba(158,110,222,0.35)",

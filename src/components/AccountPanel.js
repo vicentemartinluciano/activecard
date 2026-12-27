@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import Feather from '@expo/vector-icons/Feather';
-import { ActivityIndicator, Platform, Pressable, Switch, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { listRecoveries } from "../lib/syncLocal";
 import { syncIndicator } from "../lib/syncIndicator";
 import { colors, font, spacing, type } from "../theme";
 import { useCloudSync } from "./CloudSyncProvider";
+import SquashSwitch from "./SquashSwitch";
 import { Button, Card, confirmAsync, Field, Pill } from "./ui";
 
 export default function AccountPanel() {
@@ -57,7 +58,7 @@ export default function AccountPanel() {
               </View>
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-              <Button label={busy ? 'Sincronizando…' : 'Sincronizar ahora'} size="lg" kind="primary" disabled={busy} onPress={() => run(() => engine.sync())} />
+              <Button label={busy ? 'Sincronizando…' : 'Sincronizar ahora'} size="lg" kind="primary" busy={busy} disabled={busy} onPress={() => run(() => engine.sync())} />
               <Button label="Cerrar sesión" disabled={busy} onPress={() => run(() => engine.logout())} />
             </View>
           </> : <>
@@ -65,10 +66,10 @@ export default function AccountPanel() {
             <Field accessibilityLabel="Correo de la cuenta" placeholder="tu@correo.com" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" editable={!busy} style={{ minHeight: 54, fontSize: 16 }} />
             <Text style={[type.small, { fontSize: 13, ...font(600) }]}>Contraseña</Text>
             <Field accessibilityLabel="Contraseña de la cuenta" placeholder="Contraseña de REANCLA" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" editable={!busy} style={{ minHeight: 54, fontSize: 16 }} onSubmitEditing={() => email.trim() && password && !busy && run(() => engine.login(email, password, remember))} />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Switch accessibilityLabel="Recordar sesión en esta PC" value={remember} onValueChange={setRemember} disabled={busy} /><Text style={[type.small, { fontSize: 14 }]}>Recordar sesión en esta PC</Text></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><SquashSwitch accessibilityLabel="Recordar sesión en esta PC" value={remember} onValueChange={setRemember} disabled={busy} /><Text style={[type.small, { fontSize: 14 }]}>Recordar sesión en esta PC</Text></View>
             {failure && <Text accessibilityLiveRegion="polite" style={[type.small, { color: colors.danger, fontSize: 14 }]}>{failure}</Text>}
-            <Button label={working ? 'Conectando…' : 'Conectar cuenta'} size="lg" kind="primary" disabled={busy || !email.trim() || !password} onPress={() => run(() => engine.login(email, password, remember))} />
-            <Pressable accessibilityRole="button" disabled={busy} onPress={() => run(() => engine.restore())} style={{ alignSelf: 'flex-start', paddingVertical: 8, opacity: busy ? 0.4 : 1 }}><Text style={[type.small, { color: colors.accentText, fontSize: 14 }]}>Reconectar sesión guardada</Text></Pressable>
+            <Button label={working ? 'Conectando…' : 'Conectar cuenta'} size="lg" kind="primary" busy={working} disabled={busy || !email.trim() || !password} onPress={() => run(() => engine.login(email, password, remember))} />
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => run(() => engine.restore())} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingVertical: 8, opacity: busy ? 0.4 : 1 }}><Text style={[type.small, { color: colors.accentText, fontSize: 14 }]}>Reconectar sesión guardada</Text></Pressable>
           </>}
         </View>
       </View>
@@ -94,7 +95,7 @@ export default function AccountPanel() {
       <Text style={[type.small, status.error && { color: colors.danger }]} accessibilityLiveRegion="polite">{error || status.message}</Text>
       {status.syncedAt && <Text style={type.small}>Última sincronización: {new Date(status.syncedAt).toLocaleString()}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }}>
-        <Button label={busy ? "Sincronizando…" : "Sincronizar ahora"} kind="primary" disabled={busy} onPress={() => run(() => engine.sync())} />
+        <Button label={busy ? "Sincronizando…" : "Sincronizar ahora"} kind="primary" busy={busy} disabled={busy} onPress={() => run(() => engine.sync())} />
         <Button label="Cerrar sesión" disabled={busy} onPress={() => run(() => engine.logout())} />
       </View>
       {copies.length > 0 && <>
@@ -112,11 +113,11 @@ export default function AccountPanel() {
       <Field accessibilityLabel="Correo de la cuenta" placeholder="Correo" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" editable={!busy} />
       <Field accessibilityLabel="Contraseña de la cuenta" placeholder="Contraseña" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" editable={!busy} onSubmitEditing={() => email.trim() && password && !busy && run(() => engine.login(email, password, remember))} />
       {Platform.OS === "web" && <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-        <Switch accessibilityLabel="Recordar sesión en esta PC" value={remember} onValueChange={setRemember} disabled={busy} />
+        <SquashSwitch accessibilityLabel="Recordar sesión en esta PC" value={remember} onValueChange={setRemember} disabled={busy} />
         <Text style={type.small}>Recordar sesión en esta PC</Text>
       </View>}
       <Text style={type.small} accessibilityLiveRegion="polite">{error || status.message}</Text>
-      <Button label={working ? "Conectando…" : "Conectar cuenta"} kind="primary" disabled={busy || !email.trim() || !password} onPress={() => run(() => engine.login(email, password, remember))} />
+      <Button label={working ? "Conectando…" : "Conectar cuenta"} kind="primary" busy={working} disabled={busy || !email.trim() || !password} onPress={() => run(() => engine.login(email, password, remember))} />
       <Button label="Reconectar sesión guardada" disabled={busy} onPress={() => run(() => engine.restore())} />
     </>}
   </Card>;

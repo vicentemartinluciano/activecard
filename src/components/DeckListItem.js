@@ -4,13 +4,16 @@
 
 import Feather from "@expo/vector-icons/Feather";
 import { LinearGradient } from "expo-linear-gradient";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import ProgressBar from "./ProgressBar";
 import { Card, Pill } from "./ui";
 import { colors, font, glow, gradients, radius, spacing, type } from "../theme";
 
 export default function DeckListItem({ deck, progress, onPress, onOptions }) {
+  const [mainFocused, setMainFocused] = useState(false);
+  const [optFocused, setOptFocused] = useState(false);
   const rowContent = (
     <>
       <View style={styles.icon}>
@@ -42,8 +45,12 @@ export default function DeckListItem({ deck, progress, onPress, onOptions }) {
               accessibilityRole="button"
               accessibilityLabel={deck.name}
               onPress={onPress}
+              onFocus={(event) => setMainFocused(!!event.currentTarget?.matches?.(":focus-visible"))}
+              onBlur={() => setMainFocused(false)}
+              onPointerDown={() => setMainFocused(false)}
               style={({ pressed, hovered }) => [
                 styles.mainPress,
+                Platform.OS === "web" && mainFocused && styles.focusRing,
                 hovered && { opacity: 0.94 },
                 pressed && { opacity: 0.78 },
               ]}
@@ -59,8 +66,12 @@ export default function DeckListItem({ deck, progress, onPress, onOptions }) {
               accessibilityLabel={`Opciones del mazo ${deck.name}`}
               hitSlop={8}
               onPress={() => onOptions(deck)}
+              onFocus={(event) => setOptFocused(!!event.currentTarget?.matches?.(":focus-visible"))}
+              onBlur={() => setOptFocused(false)}
+              onPointerDown={() => setOptFocused(false)}
               style={({ pressed, hovered }) => [
                 styles.optionsBtn,
+                Platform.OS === "web" && optFocused && styles.focusRing,
                 hovered && { backgroundColor: colors.surfaceHigh },
                 pressed && { opacity: 0.7 },
               ]}
@@ -106,14 +117,21 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
+    borderRadius: radius.sm,
   },
   optionsBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: radius.pill,
     alignItems: "center",
     justifyContent: "center",
     marginRight: -4,
+  },
+  focusRing: {
+    outlineStyle: "solid",
+    outlineWidth: 2,
+    outlineColor: colors.accentText,
+    outlineOffset: 2,
   },
   metaPills: {
     flexDirection: "row",

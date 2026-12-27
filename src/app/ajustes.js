@@ -1,12 +1,13 @@
 import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 
 import ActionSheet from "../components/ActionSheet";
 import AccountPanel from "../components/AccountPanel";
 import { useCloudSync } from "../components/CloudSyncProvider";
 import Collapsible from "../components/Collapsible";
 import PercentSlider from "../components/PercentSlider";
+import SquashSwitch from "../components/SquashSwitch";
 import Stagger from "../components/Stagger";
 import { useSyncRefresh } from "../components/useSyncRefresh";
 import { Button, Card, Chip, confirmAsync, Field, Screen } from "../components/ui";
@@ -102,17 +103,24 @@ export default function Ajustes() {
   }, []);
 
   const load = useCallback(async () => {
-    setDecks(await listDecks());
-    setLimits(await getDailyLimits());
-    setUserName(await getSetting("userName", "Martín"));
-    setLastAuto(await getSetting("lastAutoBackup", null));
-    const soundSettings = await loadStudySoundSettings();
+    const [loadedDecks, loadedLimits, loadedName, loadedAuto, soundSettings, prefs] =
+      await Promise.all([
+        listDecks(),
+        getDailyLimits(),
+        getSetting("userName", "Martín"),
+        getSetting("lastAutoBackup", null),
+        loadStudySoundSettings(),
+        Platform.OS !== "web" ? getReminderPrefs() : Promise.resolve(null),
+      ]);
+    setDecks(loadedDecks);
+    setLimits(loadedLimits);
+    setUserName(loadedName);
+    setLastAuto(loadedAuto);
     setSoundsEnabled(soundSettings.enabled);
     setSoundVolume(soundSettings.volume);
     setOpenAIKeyInput(getOpenAIKey() || "");
     setNotionTokenInput(getNotionToken() || "");
-    if (Platform.OS !== "web") {
-      const prefs = await getReminderPrefs();
+    if (prefs) {
       setReminder(prefs);
       setReminderTime(prefs.time);
     }
@@ -431,7 +439,8 @@ export default function Ajustes() {
                   Si ya completaste el día, ActiveCard no te interrumpe.
                 </Text>
               </View>
-              <Switch
+              <SquashSwitch
+                accessibilityLabel="Avisarme si quedan pendientes"
                 value={reminder.enabled}
                 onValueChange={toggleReminder}
                 trackColor={{ false: colors.surfaceHigh, true: colors.accentSoft }}
@@ -465,7 +474,7 @@ export default function Ajustes() {
                 Tonos cálidos y táctiles al girar, calificar, deshacer y completar creaciones o repasos.
               </Text>
             </View>
-            <Switch
+            <SquashSwitch
               accessibilityLabel="Sonidos de estudio"
               value={soundsEnabled}
               onValueChange={toggleSounds}
@@ -624,11 +633,13 @@ export default function Ajustes() {
           <Button
             label={backupBusy ? "Un momento…" : "Exportar datos"}
             onPress={doExport}
+            busy={backupBusy}
             disabled={backupBusy}
           />
           <Button
             label={backupBusy ? "Un momento…" : "Importar datos"}
             onPress={doImport}
+            busy={backupBusy}
             disabled={backupBusy}
           />
           {backupStatus ? <Text style={type.small}>{backupStatus}</Text> : null}

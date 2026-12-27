@@ -1,8 +1,8 @@
 import Feather from "@expo/vector-icons/Feather";
 import { LinearGradient } from "expo-linear-gradient";
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { databaseErrorMessage } from "../../../lib/databaseError";
 import ActionSheet from "../../../components/ActionSheet";
@@ -140,26 +140,55 @@ export default function DetalleMazo() {
         setLoadError("Este mazo ya no está disponible.");
         return;
       }
-      if (d) {
-        setName(d.name);
-        const loadedCards = (await listCardsByDeck(deckId)).map((card) => ({ ...card, localKey: cardsRef.current.find((item) => item.id === card.id)?.localKey }));
-        const localDrafts = await listCardDrafts(deckId);
-        for (const card of loadedCards) {
-          const local = localDrafts.find((draft) => (draft.cardId || draft.keyId) === card.id);
-          if (local) { card.front = local.front; card.back = local.back; }
-        }
-        const newDraft = await readCardDraft(deckId);
-        if (newDraft && !newDraft.cardId) loadedCards.push({ id: "new", localKey: cardsRef.current.find((item) => item.id === "new")?.localKey || "restored-new", deck_id: deckId, source: "manual", front: newDraft.front, back: newDraft.back });
-        cardsRef.current = loadedCards;
-        setCards(loadedCards);
-        setLoadedDeckId(deckId);
-        setAllTags(await listTags());
-        setFolders(await listFolders());
-        setProgress(await getDeckDailyProgress(deckId));
-        setRecallScore(await getDeckRecallScore(deckId));
-        setDeckNotes((await listNotesForDeck(deckId)).all);
-        setDeckFiles(await listDeckFilesMeta(deckId));
+      setName(d.name);
+      const [
+        rawCards,
+        localDrafts,
+        newDraft,
+        tags,
+        folderList,
+        deckProgress,
+        score,
+        notesResult,
+        filesMeta,
+      ] = await Promise.all([
+        listCardsByDeck(deckId),
+        listCardDrafts(deckId),
+        readCardDraft(deckId),
+        listTags(),
+        listFolders(),
+        getDeckDailyProgress(deckId),
+        getDeckRecallScore(deckId),
+        listNotesForDeck(deckId),
+        listDeckFilesMeta(deckId),
+      ]);
+      const loadedCards = rawCards.map((card) => ({
+        ...card,
+        localKey: cardsRef.current.find((item) => item.id === card.id)?.localKey,
+      }));
+      for (const card of loadedCards) {
+        const local = localDrafts.find((draft) => (draft.cardId || draft.keyId) === card.id);
+        if (local) { card.front = local.front; card.back = local.back; }
       }
+      if (newDraft && !newDraft.cardId) {
+        loadedCards.push({
+          id: "new",
+          localKey: cardsRef.current.find((item) => item.id === "new")?.localKey || "restored-new",
+          deck_id: deckId,
+          source: "manual",
+          front: newDraft.front,
+          back: newDraft.back,
+        });
+      }
+      cardsRef.current = loadedCards;
+      setCards(loadedCards);
+      setLoadedDeckId(deckId);
+      setAllTags(tags);
+      setFolders(folderList);
+      setProgress(deckProgress);
+      setRecallScore(score);
+      setDeckNotes(notesResult?.all || []);
+      setDeckFiles(filesMeta || []);
       setLoadError("");
     } catch (error) {
       setLoadError(databaseErrorMessage(error, "No pudimos cargar este mazo."));
@@ -240,8 +269,8 @@ export default function DetalleMazo() {
   const toggleStar = useCallback(async (cardId) => {
     const item = cardsRef.current.find((card) => card.id === cardId);
     if (!item) return;
-    const starred = item.starred ? 0 : 1;
-    await setCardStarred(cardId, starred);
+    const prev = item.starred ? 1 : 0;
+    const starred = prev ? 0 : 1;
     setCards((current) => {
       const next = current.map((card) =>
         card.id === cardId ? { ...card, starred } : card
@@ -249,6 +278,18 @@ export default function DetalleMazo() {
       cardsRef.current = next;
       return next;
     });
+    try {
+      await setCardStarred(cardId, starred);
+    } catch (error) {
+      setCards((current) => {
+        const next = current.map((card) =>
+          card.id === cardId ? { ...card, starred: prev } : card
+        );
+        cardsRef.current = next;
+        return next;
+      });
+      setEditError(databaseErrorMessage(error, "No pudimos actualizar la tarjeta destacada."));
+    }
   }, []);
 
   const toggleSuspended = useCallback(async (cardId) => {
@@ -292,6 +333,7 @@ export default function DetalleMazo() {
     if (cardId === activeIdRef.current) return;
     const activation = ++activationRef.current;
     if (!await commitDraft()) return;
+    setCards([...cardsRef.current]);
     const card = cardsRef.current.find((candidate) => candidate.id === cardId);
     if (!card) return;
     const restored = await readCardDraft(deckId, cardId === "new" ? null : cardId);
@@ -320,12 +362,11 @@ export default function DetalleMazo() {
     draftRef.current = nextDraft;
     setDraft(nextDraft);
     autosaveRef.current?.change(nextDraft);
-    // Mantiene visible el texto parcial al activar otra fila; la persistencia
-    // del borrador es local hasta completar ambas caras.
-    setCards((current) => {
-      const next = current.map((card) => card.id === activeIdRef.current ? { ...card, ...nextDraft } : card);
-      cardsRef.current = next; return next;
-    });
+    // Actualiza cardsRef sin llamar setCards en cada tecla para que React.memo
+    // mantenga congeladas las demás filas en mazos grandes.
+    cardsRef.current = cardsRef.current.map((card) =>
+      card.id === activeIdRef.current ? { ...card, ...nextDraft } : card
+    );
   }, []);
 
   const addInlineCard = async () => {
@@ -370,9 +411,9 @@ export default function DetalleMazo() {
     }
   }, [activateRow, commitDraft, deckId]);
 
-  const openGym = async (cardId) => {
+  const openGym = useCallback(async (cardId) => {
     if (await commitDraft()) router.push(`/gimnasio/nueva?cardId=${cardId}`);
-  };
+  }, [commitDraft, router]);
 
   const shareDeck = async () => {
     if (!await commitDraft()) return;
@@ -381,9 +422,30 @@ export default function DetalleMazo() {
   };
 
   const toggleDetails = () => {
-    LayoutAnimation?.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setShowDetails((value) => !value);
   };
+
+  const visibleCards = useMemo(
+    () => filterDeckCards(cards, cardQuery, cardFilter),
+    [cards, cardQuery, cardFilter]
+  );
+
+  const moveCard = useCallback(async (cardId, offset) => {
+    if (!await commitDraft()) return;
+    const pending = cardsRef.current.filter((card) => card.id === "new");
+    const next = cardsRef.current.filter((card) => card.id !== "new");
+    const from = next.findIndex((card) => card.id === cardId);
+    const to = from + offset;
+    if (from < 0 || to < 0 || to >= next.length) return;
+    [next[from], next[to]] = [next[to], next[from]];
+    try {
+      await setCardPositions(deckId, next.map((card) => card.id));
+      cardsRef.current = [...next, ...pending];
+      setCards(cardsRef.current);
+    } catch {
+      setEditError("No pudimos guardar el orden.");
+    }
+  }, [commitDraft, deckId]);
 
   if (!deck || loadedDeckId !== deckId) {
     return (
@@ -397,7 +459,6 @@ export default function DetalleMazo() {
 
   const deckTagIds = deck.tags.map((t) => t.id);
   const starredCount = cards.filter((c) => c.starred).length;
-  const visibleCards = filterDeckCards(cards, cardQuery, cardFilter);
   const filteringCards = !!cardQuery.trim() || cardFilter != null;
   const gridColumns = twoColumns && cardsWidth >= 740 ? 2 : 1;
   const cardGrid = (children) => Platform.OS === 'web'
@@ -411,11 +472,20 @@ export default function DetalleMazo() {
   };
 
   const toggleTag = async (tagId) => {
-    const next = deckTagIds.includes(tagId)
-      ? deckTagIds.filter((t) => t !== tagId)
-      : [...deckTagIds, tagId];
-    await setDeckTags(deckId, next);
-    load();
+    const prevTags = deck.tags;
+    const hasTag = deckTagIds.includes(tagId);
+    const nextIds = hasTag ? deckTagIds.filter((t) => t !== tagId) : [...deckTagIds, tagId];
+    const nextTags = hasTag
+      ? prevTags.filter((t) => t.id !== tagId)
+      : [...prevTags, allTags.find((t) => t.id === tagId)].filter(Boolean);
+    setDeck((current) => (current ? { ...current, tags: nextTags } : current));
+    try {
+      await setDeckTags(deckId, nextIds);
+      load();
+    } catch (error) {
+      setDeck((current) => (current ? { ...current, tags: prevTags } : current));
+      setEditError(databaseErrorMessage(error, "No pudimos actualizar las etiquetas."));
+    }
   };
 
   const addTag = async (tagName) => {
@@ -439,18 +509,6 @@ export default function DetalleMazo() {
     await setSetting("studyPrefs", { starsOnly: stars, ordered });
     setStudySheet(false);
     router.push(`/mazos/${deckId}/estudiar?stars=${stars ? 1 : 0}&ordered=${ordered ? 1 : 0}`);
-  };
-
-  const moveCard = async (cardId, offset) => {
-    if (!await commitDraft()) return;
-    const pending = cardsRef.current.filter((card) => card.id === "new");
-    const next = cardsRef.current.filter((card) => card.id !== "new");
-    const from = next.findIndex((card) => card.id === cardId);
-    const to = from + offset;
-    if (from < 0 || to < 0 || to >= next.length) return;
-    [next[from], next[to]] = [next[to], next[from]];
-    try { await setCardPositions(deckId, next.map((card) => card.id)); cardsRef.current = [...next, ...pending]; setCards(cardsRef.current); }
-    catch { setEditError("No pudimos guardar el orden."); }
   };
 
 
@@ -619,11 +677,13 @@ export default function DetalleMazo() {
                   />
                   <Chip
                     label="⭐"
+                    accessibilityLabel="Destacadas"
                     active={cardFilter === "starred"}
                     onPress={() => setCardFilter(cardFilter === "starred" ? null : "starred")}
                   />
                   <Chip
                     label="⚡ Ideas"
+                    accessibilityLabel="Ideas del Gimnasio"
                     active={cardFilter === "idea"}
                     onPress={() => setCardFilter(cardFilter === "idea" ? null : "idea")}
                   />
@@ -754,6 +814,7 @@ export default function DetalleMazo() {
           <View style={{ opacity: starredCount === 0 ? 0.4 : 1 }}>
             <Chip
               label={`Solo ⭐ (${starredCount})`}
+              accessibilityLabel={`Solo destacadas (${starredCount})`}
               active={starsOnly && starredCount > 0}
               onPress={() => starredCount > 0 && setStarsOnly(true)}
             />
@@ -831,11 +892,12 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
   },
   quickAddBtn: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingVertical: 6,
-    paddingHorizontal: 11,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     borderRadius: radius.pill,
     backgroundColor: "rgba(70,104,232,0.15)",
     borderWidth: 1,

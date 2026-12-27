@@ -3,8 +3,10 @@
 // único funciona igual en nativo y web.
 
 import { useEffect, useRef, useState } from "react";
-import { Animated, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Animated, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useReducedMotion } from "./useReducedMotion";
 
+const NATIVE_DRIVER = Platform.OS !== "web";
 const COLORS = ["#4D7CFF", "#5BE7AD", "#FFC53D", "#00F2FE", "#E5484D", "#9E6EDE"];
 const PIECES = 22;
 
@@ -16,7 +18,7 @@ function Piece({ index, screenHeight, onDone }) {
       toValue: 1,
       duration: 2200 + (index % 6) * 200,
       delay: index * 90,
-      useNativeDriver: true,
+      useNativeDriver: NATIVE_DRIVER,
     }).start(({ finished }) => finished && onDone());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -49,10 +51,11 @@ function Piece({ index, screenHeight, onDone }) {
 
 export default function ConfettiOverlay() {
   const { height } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
   const [done, setDone] = useState(false);
   const finishedCount = useRef(0);
 
-  if (done) return null;
+  if (reducedMotion || done) return null;
 
   const onPieceDone = () => {
     finishedCount.current += 1;

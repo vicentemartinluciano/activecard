@@ -101,10 +101,22 @@ export default function Notas() {
   };
 
   const togglePin = async (note) => {
+    const prevPinned = note.pinned ? 1 : 0;
+    const nextPinned = prevPinned ? 0 : 1;
+    setNotes((current) =>
+      Array.isArray(current)
+        ? current.map((item) => (item.id === note.id ? { ...item, pinned: nextPinned } : item))
+        : current
+    );
     try {
-      await updateNote(note.id, { pinned: note.pinned ? 0 : 1 });
+      await updateNote(note.id, { pinned: nextPinned });
       await load();
     } catch (err) {
+      setNotes((current) =>
+        Array.isArray(current)
+          ? current.map((item) => (item.id === note.id ? { ...item, pinned: prevPinned } : item))
+          : current
+      );
       setError(databaseErrorMessage(err, "No pudimos actualizar la nota."));
     }
   };
@@ -189,7 +201,7 @@ export default function Notas() {
                   <Button
                     label={creating ? "Creando…" : "Nueva nota"}
                     kind="primary"
-                    disabled={creating}
+                    busy={creating}
                     onPress={onCreateNote}
                   />
                 </View>
@@ -299,9 +311,14 @@ export default function Notas() {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={note.pinned ? "Desfijar nota" : "Fijar nota"}
+                        accessibilityState={{ selected: !!note.pinned }}
                         hitSlop={8}
                         onPress={() => togglePin(note)}
-                        style={({ pressed }) => [styles.pinBtn, pressed && { opacity: 0.7 }]}
+                        style={({ pressed, hovered }) => [
+                          styles.pinBtn,
+                          hovered && { backgroundColor: colors.surfaceHigh },
+                          pressed && { opacity: 0.7 },
+                        ]}
                       >
                         <Feather
                           name="bookmark"
@@ -382,16 +399,19 @@ export default function Notas() {
             />
             {flattenFolders(folders).map((folder) => (
               <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: folderId === folder.id }}
                 key={folder.id}
                 onPress={() => {
                   setDeckId(null);
                   setFolderId(folder.id);
                   setPicker(null);
                 }}
-                style={({ pressed }) => [
+                style={({ pressed, hovered }) => [
                   styles.pickerRow,
                   { marginLeft: Math.min(folder.depth, 4) * 14 },
                   folderId === folder.id && styles.pickerRowActive,
+                  hovered && folderId !== folder.id && { backgroundColor: "rgba(255,255,255,0.04)" },
                   pressed && { opacity: 0.75 },
                 ]}
               >
@@ -420,15 +440,18 @@ export default function Notas() {
             />
             {decks.map((deck) => (
               <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: deckId === deck.id }}
                 key={deck.id}
                 onPress={() => {
                   setFolderId(null);
                   setDeckId(deck.id);
                   setPicker(null);
                 }}
-                style={({ pressed }) => [
+                style={({ pressed, hovered }) => [
                   styles.pickerRow,
                   deckId === deck.id && styles.pickerRowActive,
+                  hovered && deckId !== deck.id && { backgroundColor: "rgba(255,255,255,0.04)" },
                   pressed && { opacity: 0.75 },
                 ]}
               >
@@ -573,8 +596,8 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
   },
   pinBtn: {
-    width: 30,
-    height: 30,
+    width: 36,
+    height: 36,
     borderRadius: radius.sm,
     alignItems: "center",
     justifyContent: "center",
@@ -611,6 +634,8 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   pickerRow: {
+    minHeight: 44,
+    justifyContent: "center",
     paddingHorizontal: spacing.sm + 4,
     paddingVertical: spacing.sm + 2,
     borderRadius: radius.sm,

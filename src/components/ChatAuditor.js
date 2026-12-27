@@ -77,7 +77,12 @@ function AttachmentPills({ items = [], onRemove }) {
               <Text style={styles.attachmentDeck} numberOfLines={1}>{item.deckName || "Tarjeta"}</Text>
             </View>
             {onRemove ? (
-              <Pressable onPress={() => onRemove(id)} hitSlop={8}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Quitar tarjeta ${toPlainText(item.front) || "adjunta"}`}
+                onPress={() => onRemove(id)}
+                hitSlop={8}
+              >
                 <Feather name="x" size={15} color={colors.textMuted} />
               </Pressable>
             ) : null}
@@ -102,7 +107,12 @@ function SourcePills({ items = [], onRemove }) {
           <Feather name={item.mimeType?.startsWith("image/") ? "image" : "file"} size={14} color="#42DCE7" />
           <Text style={styles.attachmentTitle} numberOfLines={1}>{item.name}</Text>
           {onRemove ? (
-            <Pressable onPress={() => onRemove(index)} hitSlop={8}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Quitar archivo ${item.name}`}
+              onPress={() => onRemove(index)}
+              hitSlop={8}
+            >
               <Feather name="x" size={15} color={colors.textMuted} />
             </Pressable>
           ) : null}
@@ -256,6 +266,7 @@ function ActionPreview({ message, onConfirm, onChoose, onToggleDeleteDeck, busy 
       <Button
         label={done ? "Aplicado" : destructive ? "Revisar eliminación" : "Confirmar"}
         kind={destructive ? "danger" : "primary"}
+        busy={busy && !done}
         disabled={done || busy}
         onPress={() => onConfirm(message)}
       />
@@ -898,7 +909,11 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
         {busy ? (
           <View style={styles.assistantWrap}>
             {messages[messages.length - 1]?.role !== "assistant" ? <View style={styles.avatar}><BrainMark size={32} /></View> : null}
-            <View style={[styles.bubble, styles.assistantBubble, styles.busyBubble]}>
+            <View
+              accessibilityRole="progressbar"
+              accessibilityLabel="El Gimnasio está pensando"
+              style={[styles.bubble, styles.assistantBubble, styles.busyBubble]}
+            >
               <ActivityIndicator color="#42DCE7" />
             </View>
           </View>
@@ -956,6 +971,7 @@ export default function ChatAuditor({ card = null, chatId = null, onDone = null,
               accessibilityLabel="Enviar mensaje"
               onPress={send}
               disabled={!canSend}
+              hitSlop={4}
               style={({ pressed }) => [
                 styles.send,
                 !canSend && { opacity: 0.35 },
@@ -1219,10 +1235,10 @@ const styles = StyleSheet.create({
   composerControls: { flexDirection: "row", alignItems: "center", gap: 6 },
   composerFooter: { justifyContent: "space-between" },
   composerActions: { flexDirection: "row", alignItems: "center", gap: 6 },
-  attachButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  voiceButton: { width: 40, height: 40, borderRadius: 20, borderWidth: 0, backgroundColor: 'transparent' },
+  attachButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  voiceButton: { width: 44, height: 44, borderRadius: 22, borderWidth: 0, backgroundColor: 'transparent' },
   field: { borderWidth: 0, backgroundColor: "transparent", paddingVertical: 6, paddingHorizontal: 4, ...(Platform.OS === 'web' ? { outlineStyle: 'none', boxShadow: 'none' } : {}) },
-  fieldCollapsed: { flex: 1, height: 40, minHeight: 40, maxHeight: 40 },
+  fieldCollapsed: { flex: 1, height: 44, minHeight: 44, maxHeight: 44 },
   fieldExpanded: { width: "100%", minHeight: 44, maxHeight: 220, paddingHorizontal: 0, paddingVertical: 4, textAlignVertical: "top" },
-  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#25304A', alignItems: "center", justifyContent: "center" },
+  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#25304A', alignItems: "center", justifyContent: "center" },
 });

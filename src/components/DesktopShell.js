@@ -6,7 +6,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 
 import { listDecks } from '../db/decks';
 import { getDb } from '../db/client';
-import { subscribeDatabaseChanges } from '../db/transactions';
+import { getDatabaseRevision, subscribeDatabaseChanges } from '../db/transactions';
 import { listFolders } from '../db/folders';
 import { createNote, listNotes } from '../db/notes';
 import { folderPath } from '../lib/folderTree';
@@ -121,7 +121,7 @@ function FolderRow({ folder, isOpen, toggle, open }) {
     onFocus={() => setActive(true)} onBlur={(event) => { if (!event.currentTarget?.contains?.(event.relatedTarget)) setActive(false); }}>
     <Pressable accessibilityRole="button" accessibilityLabel={`${isOpen ? 'Plegar' : 'Desplegar'} carpeta ${folder.name}`} accessibilityState={{ expanded: isOpen }}
       onPress={toggle} style={styles.chevron}>
-      <Feather pointerEvents="none" name="chevron-right" size={18} color={colors.textMuted} style={{ opacity: active ? 1 : 0, transform: [{ rotate: isOpen ? '90deg' : '0deg' }], transition: 'opacity 160ms ease, transform 180ms ease' }} />
+      <Feather pointerEvents="none" name="chevron-right" size={18} color={colors.textMuted} style={{ opacity: active || isOpen ? 1 : 0.42, transform: [{ rotate: isOpen ? '90deg' : '0deg' }], transition: 'opacity 160ms ease, transform 180ms ease' }} />
     </Pressable>
     <Pressable accessibilityRole="button" accessibilityLabel={`Abrir carpeta ${folder.name}`} title={folder.name} onPress={open}
       style={({ hovered }) => [styles.folderName, hovered && { backgroundColor: colors.surfaceHigh }]}>
@@ -151,7 +151,11 @@ function DesktopWorkspace({ children }) {
   const [creation, setCreation] = useState(null);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
   const timer = useRef(null);
+  const refreshTimer = useRef(null);
+  const dbRef = useRef(null);
+  const lastRevisionRef = useRef(null);
   const request = useRef(0);
+  const errorRef = useRef('');
   const navigationGuard = useRef(null);
   const navigating = useRef(false);
   const register = useCallback((save) => {
@@ -160,12 +164,31 @@ function DesktopWorkspace({ children }) {
   }, []);
   const refresh = useCallback(async () => {
     const ticket = ++request.current;
+    const revAtStart = dbRef.current ? getDatabaseRevision(dbRef.current) : null;
     try {
       const [nextDecks, nextFolders, nextNotes] = await Promise.all([listDecks(), listFolders(), listNotes()]);
       if (ticket !== request.current) return;
+      lastRevisionRef.current = revAtStart;
+      errorRef.current = '';
       setDecks(nextDecks); setFolders(nextFolders); setNotes(nextNotes); setError('');
-    } catch { if (ticket === request.current) setError('No pudimos cargar el índice.'); }
+    } catch {
+      if (ticket === request.current) {
+        errorRef.current = 'No pudimos cargar el índice.';
+        setError('No pudimos cargar el índice.');
+      }
+    }
   }, []);
+  const scheduleRefresh = useCallback(() => {
+    clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(() => { refresh(); }, 120);
+  }, [refresh]);
+  const refreshIfChanged = useCallback(() => {
+    if (!dbRef.current) { refresh(); return; }
+    const currentRev = getDatabaseRevision(dbRef.current);
+    if (errorRef.current || currentRev === null || currentRev !== lastRevisionRef.current) {
+      refresh();
+    }
+  }, [refresh]);
   const closePreview = useCallback(() => { clearTimeout(timer.current); setPreview(false); }, []);
   const leavePreview = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setPreview(false), 180); };
   useEffect(() => { refresh(); }, [refresh]);
@@ -173,10 +196,14 @@ function DesktopWorkspace({ children }) {
   useEffect(() => {
     let alive = true;
     let unsubscribe;
-    getDb().then((db) => { if (alive) unsubscribe = subscribeDatabaseChanges(db, refresh); }).catch(() => {});
+    getDb().then((db) => {
+      if (!alive) return;
+      dbRef.current = db;
+      unsubscribe = subscribeDatabaseChanges(db, scheduleRefresh);
+    }).catch(() => {});
     return () => { alive = false; unsubscribe?.(); };
-  }, [refresh]);
-  useEffect(() => () => { clearTimeout(timer.current); request.current++; }, []);
+  }, [scheduleRefresh]);
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(refreshTimer.current); request.current++; }, []);
   useEffect(() => {
     const onFocus = () => refresh();
     const onOnline = () => setOnline(true);
@@ -366,7 +393,7 @@ function DesktopWorkspace({ children }) {
     </View>}
     <View style={{ width: hasSidebar && pinned && !narrow && !activeNoteFocused ? DESKTOP_INDEX_WIDTH : 0, zIndex: 30, transition: 'width 150ms cubic-bezier(0.16, 1, 0.3, 1)' }}>
       {hasSidebar && <View dataSet={{ libraryIndex: 'true' }} testID={notesIndex ? 'desktop-notes-index' : 'desktop-library-index'}
-        onPointerEnter={() => { clearTimeout(timer.current); refresh(); }} onPointerLeave={leavePreview}
+        onPointerEnter={() => { clearTimeout(timer.current); refreshIfChanged(); }} onPointerLeave={leavePreview}
         // visibility also removes hidden links from keyboard navigation.
         pointerEvents={shown ? 'auto' : 'none'}
         style={[styles.index, { visibility: shown ? 'visible' : 'hidden', opacity: shown ? 1 : 0, transform: [{ translateX: shown ? 0 : -16 }], transition: `opacity 140ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s ${shown ? '0s' : '160ms'}`, top: floating ? 48 : 0, bottom: floating ? 12 : 0 }, floating && styles.floating]}>
@@ -586,7 +613,7 @@ const styles = StyleSheet.create({
   notesCollapseGlyph: { fontSize: 20, color: colors.textMuted, lineHeight: 22 },
   notesPlusGlyph: { fontSize: 20, color: colors.text, lineHeight: 22 },
   notesSearch: { minHeight: 38, height: 38, paddingVertical: 7, paddingHorizontal: 12, fontSize: 14, borderRadius: 9, backgroundColor: colors.bg },
-  smallButton: { width: 40, height: 40, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  smallButton: { width: 44, height: 44, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
   search: { flex: 1, minWidth: 0, fontSize: 14, paddingHorizontal: 10, paddingVertical: 10 },
   treeRow: { width: '100%', flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 10, paddingRight: 16, borderRadius: 8 },
   treeText: { ...font(), color: colors.textMuted, fontSize: 15, lineHeight: 22, flex: 1 },
@@ -631,7 +658,7 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.07)',
   },
   breadcrumbs: { flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
-  crumb: { flexShrink: 1, minWidth: 0, paddingHorizontal: 6, paddingVertical: 6, borderRadius: 7 },
+  crumb: { flexShrink: 1, minWidth: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 6, borderRadius: 7 },
   trail: { ...font(500), color: colors.textMuted, fontSize: 15, lineHeight: 22 },
   navigator: { flex: 1, minWidth: 0, minHeight: 0 },
 });

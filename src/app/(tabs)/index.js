@@ -171,10 +171,10 @@ export default function Inicio() {
       <SectionSwipe index={0}>
       <SafeAreaView style={styles.container} edges={["top"]}>
         <View style={[styles.inner, styles.body]}>
-          <Skeleton height={200} style={{ borderRadius: radius.lg }} />
-          <Skeleton height={72} />
-          <Skeleton height={72} />
-          <Skeleton height={72} />
+          <Skeleton delayMs={140} height={200} style={{ borderRadius: radius.lg }} />
+          <Skeleton delayMs={140} height={72} />
+          <Skeleton delayMs={140} height={72} />
+          <Skeleton delayMs={140} height={72} />
         </View>
       </SafeAreaView>
       </SectionSwipe>
@@ -305,7 +305,17 @@ export default function Inicio() {
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <Text style={type.label}>EN PROGRESO</Text>
-              <Pressable onPress={() => router.push("/biblioteca")} hitSlop={8}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Ver todos los mazos en Biblioteca"
+                onPress={() => router.push("/biblioteca")}
+                hitSlop={8}
+                style={({ pressed, hovered }) => [
+                  styles.sectionLinkBtn,
+                  hovered && styles.sectionLinkHover,
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
                 <Text style={styles.sectionLink}>Ver todos</Text>
               </Pressable>
             </View>
@@ -319,12 +329,44 @@ export default function Inicio() {
             ))}
           </View>
         ) : null}
-        {visibleRecent.length > 0 && <View style={styles.section}>
-          <View style={styles.sectionHeader}><Text style={type.label}>MAZOS RECIENTES</Text><Pressable accessibilityRole="button" onPress={() => router.push('/biblioteca')}><Text style={styles.sectionLink}>Ver todos</Text></Pressable></View>
-          {visibleRecent.map((deck) => <Card key={deck.id} onPress={() => router.push(`/mazos/${deck.id}`)} style={styles.deckRow}>
-            <View style={styles.deckIconBadge}><Feather name={deck.icon || 'layers'} size={20} color={colors.accentText} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={styles.deckName} numberOfLines={2}>{deck.name}</Text><Text style={type.small}>{deck.card_count} {deck.card_count === 1 ? 'tarjeta' : 'tarjetas'}</Text></View><Feather name="chevron-right" size={18} color={colors.textMuted} />
-          </Card>)}
-        </View>}
+        {visibleRecent.length > 0 ? (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={type.label}>MAZOS RECIENTES</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Ver todos los mazos en Biblioteca"
+                onPress={() => router.push('/biblioteca')}
+                hitSlop={8}
+                style={({ pressed, hovered }) => [
+                  styles.sectionLinkBtn,
+                  hovered && styles.sectionLinkHover,
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Text style={styles.sectionLink}>Ver todos</Text>
+              </Pressable>
+            </View>
+            {visibleRecent.map((deck) => <Card key={deck.id} onPress={() => router.push(`/mazos/${deck.id}`)} style={styles.deckRow}>
+              <View style={styles.deckIconBadge}><Feather name={deck.icon || 'layers'} size={20} color={colors.accentText} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={styles.deckName} numberOfLines={2}>{deck.name}</Text><Text style={type.small}>{deck.card_count} {deck.card_count === 1 ? 'tarjeta' : 'tarjetas'}</Text></View><Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </Card>)}
+          </View>
+        ) : (!error && stats?.total === 0 && inProgressDecks.length === 0 ? (
+          <Card style={styles.firstDeckCard}>
+            <View style={styles.deckIconBadge}>
+              <Feather name="book-open" size={20} color={colors.accentText} />
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.deckName}>Creá tu primer mazo</Text>
+              <Text style={type.small}>Sumá tarjetas a mano o generá una base con IA desde la Biblioteca.</Text>
+            </View>
+            <Button
+              label="Crear"
+              kind="primary"
+              onPress={() => router.push("/biblioteca?create=choose")}
+            />
+          </Card>
+        ) : null)}
         </HomeDeckArea>
         </Stagger>
         </View>
@@ -362,6 +404,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xs,
   },
   identity: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
@@ -491,10 +534,26 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
   },
+  sectionLinkBtn: {
+    minHeight: 36,
+    paddingHorizontal: 8,
+    marginRight: -8,
+    borderRadius: radius.sm,
+    justifyContent: "center",
+  },
+  sectionLinkHover: {
+    backgroundColor: "rgba(255,255,255,0.05)",
+  },
   sectionLink: {
     ...type.small,
     color: colors.accentText,
     ...font(600),
+  },
+  firstDeckCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    borderRadius: radius.md,
   },
   // Sin halo permanente: el color de las filas alcanza para distinguirlas.
   deckRow: {

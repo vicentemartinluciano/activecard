@@ -42,6 +42,6 @@ export default function CardMoveSheet({ visible, card, onClose, onMove }) {
     {data && <LocationBrowser folders={data.folders} value={folderId} onChange={(id) => { setFolderId(id); setTargetId(null); }} disabled={busy} decks={data.decks.filter((deck) => deck.id !== card?.deck_id)} selectedDeckId={targetId} onSelectDeck={setTargetId} />}
     {target && <Text style={type.small}>Se moverá a {path(target)}</Text>}
     {!!error && <Text accessibilityRole="alert" style={[type.small, { color: colors.danger }]}>{error}</Text>}
-    <View style={{ flexDirection: 'row', gap: spacing.sm }}><Button label="Cancelar" kind="ghost" disabled={busy} onPress={onClose} /><Button label={busy ? 'Moviendo…' : 'Mover tarjeta'} kind="primary" disabled={!target || busy} onPress={submit} /></View>
+    <View style={{ flexDirection: 'row', gap: spacing.sm }}><Button label="Cancelar" kind="ghost" disabled={busy} onPress={onClose} /><Button label={busy ? 'Moviendo…' : 'Mover tarjeta'} kind="primary" busy={busy} disabled={!target || busy} onPress={submit} /></View>
   </ActionSheet>;
 }

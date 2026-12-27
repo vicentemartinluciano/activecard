@@ -6,28 +6,47 @@
 
 import Feather from "@expo/vector-icons/Feather";
 import { useEffect, useRef } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text } from "react-native";
+import { Animated, Easing, Platform, Pressable, StyleSheet, Text } from "react-native";
 
+import { useReducedMotion } from "./useReducedMotion";
 import { colors, font, radius, spacing, type } from "../theme";
 
 const DURACION = 5000;
+const NATIVE_DRIVER = Platform.OS !== "web";
 
 export default function Toast({ message, tone = "error", onRetry, onDismiss, onAction, actionLabel = 'Abrir destino' }) {
   const y = useRef(new Animated.Value(40)).current;
   const opacity = useRef(new Animated.Value(0)).current;
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (!message) return undefined;
-    Animated.parallel([
-      Animated.timing(y, { toValue: 0, duration: 200, useNativeDriver: true }),
-      Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: true }),
-    ]).start();
+    if (reducedMotion || typeof Animated?.parallel !== "function" || typeof Animated?.timing !== "function") {
+      y.setValue(0);
+      opacity.setValue(1);
+    } else {
+      const anim = Animated.parallel([
+        Animated.timing(y, {
+          toValue: 0,
+          duration: 180,
+          ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+          useNativeDriver: NATIVE_DRIVER,
+        }),
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: 180,
+          ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+          useNativeDriver: NATIVE_DRIVER,
+        }),
+      ]);
+      anim.start();
+    }
     // Los avisos con acción no se van solos: si ofrecemos "Reintentar", el
     // usuario tiene que llegar a tocarlo.
     if (onRetry || onAction) return undefined;
     const t = setTimeout(() => onDismiss && onDismiss(), DURACION);
     return () => clearTimeout(t);
-  }, [message, onRetry, onAction, onDismiss, y, opacity]);
+  }, [message, onRetry, onAction, onDismiss, y, opacity, reducedMotion]);
 
   if (!message) return null;
 
@@ -35,6 +54,8 @@ export default function Toast({ message, tone = "error", onRetry, onDismiss, onA
 
   return (
     <Animated.View
+      accessibilityRole={esError ? "alert" : "status"}
+      accessibilityLiveRegion={esError ? "assertive" : "polite"}
       style={[
         styles.wrap,
         esError ? styles.error : styles.ok,
@@ -48,15 +69,20 @@ export default function Toast({ message, tone = "error", onRetry, onDismiss, onA
       />
       <Text style={[styles.text, esError && { color: "#FFC9CB" }]}>{message}</Text>
       {onRetry || onAction ? (
-        <Pressable accessibilityRole="button" onPress={onRetry || onAction} style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Pressable accessibilityRole="button" onPress={onRetry || onAction} style={styles.actionBtn}>
           <Text style={styles.action}>{onRetry ? 'Reintentar' : actionLabel}</Text>
         </Pressable>
-      ) : (
-        <Pressable onPress={onDismiss} hitSlop={8}>
-          <Feather name="x" size={15} color={colors.textMuted} />
+      ) : null}
+      {onDismiss ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Cerrar aviso"
+          onPress={onDismiss}
+          style={styles.closeBtn}
+        >
+          <Feather name="x" size={16} color={colors.textMuted} />
         </Pressable>
-      )}
-      {onAction && onDismiss && <Pressable accessibilityRole="button" accessibilityLabel="Cerrar aviso" onPress={onDismiss} style={{ width: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}><Feather name="x" size={16} color={colors.textMuted} /></Pressable>}
+      ) : null}
     </Animated.View>
   );
 }
@@ -72,8 +98,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     borderRadius: radius.md,
     borderWidth: 1,
-    paddingVertical: spacing.sm + 2,
-    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.xs,
     zIndex: 50,
   },
   error: {
@@ -89,6 +116,17 @@ const styles = StyleSheet.create({
     color: colors.text,
     flex: 1,
     lineHeight: 18,
+  },
+  actionBtn: {
+    minHeight: 44,
+    paddingHorizontal: 8,
+    justifyContent: "center",
+  },
+  closeBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
   },
   action: {
     ...type.small,

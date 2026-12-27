@@ -14,7 +14,7 @@ export default function ConfirmDeleteSheet({ visible, name, description, onClose
     <Text style={type.small}>Para confirmar, escribí exactamente: {name}</Text>
     <Field accessibilityLabel="Nombre exacto para confirmar el borrado" value={typed} onChangeText={setTyped} autoCapitalize="none" />
     {!!error && <Text style={{ color: colors.danger }}>{error}</Text>}
-    <Button label={busy ? "Borrando…" : "Borrar"} kind="danger" disabled={busy || typed !== name} onPress={async () => {
+    <Button label={busy ? "Borrando…" : "Borrar"} kind="danger" busy={busy} disabled={busy || typed !== name} onPress={async () => {
       if (busy || typed !== name) return;
       setBusy(true);
       try { await onConfirm(); onClose(); }

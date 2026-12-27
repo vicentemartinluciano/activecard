@@ -3,12 +3,23 @@
 
 import Feather from "@expo/vector-icons/Feather";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Keyboard, Platform, Pressable, StyleSheet, View } from "react-native";
+import { Animated, Easing, Keyboard, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useReducedMotion } from "./useReducedMotion";
 import { colors, radius } from "../theme";
 
 const NATIVE_DRIVER = Platform.OS !== "web";
+
+function triggerTabHaptic() {
+  if (Platform.OS === "web") return;
+  try {
+    const Haptics = require("expo-haptics");
+    Haptics?.selectionAsync?.().catch?.(() => {});
+  } catch {
+    // Opcional en entornos sin módulo nativo.
+  }
+}
 
 const TAB_ICONS = {
   index: "home",
@@ -18,11 +29,13 @@ const TAB_ICONS = {
   progreso: "trending-up",
 };
 
-function TabItem({ route, label, active, onPress, onLongPress }) {
+function TabItem({ route, label, active, reducedMotion, onPress, onLongPress }) {
   const scale = useRef(new Animated.Value(1)).current;
+  const [focused, setFocused] = useState(false);
   const iconName = TAB_ICONS[route.name] || "circle";
 
   const handlePressIn = () => {
+    if (reducedMotion || typeof Animated?.spring !== "function") return;
     Animated.spring(scale, {
       toValue: 0.9,
       speed: 48,
@@ -32,6 +45,10 @@ function TabItem({ route, label, active, onPress, onLongPress }) {
   };
 
   const handlePressOut = () => {
+    if (reducedMotion || typeof Animated?.spring !== "function") {
+      scale.setValue(1);
+      return;
+    }
     Animated.spring(scale, {
       toValue: 1,
       speed: 36,
@@ -46,11 +63,19 @@ function TabItem({ route, label, active, onPress, onLongPress }) {
         accessibilityRole="tab"
         accessibilityLabel={label}
         accessibilityState={{ selected: active }}
+        {...(Platform.OS === "web" ? { "aria-selected": !!active } : {})}
         onPress={onPress}
         onLongPress={onLongPress}
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
-        style={({ hovered }) => [styles.tabPress, hovered && !active && styles.tabHover]}
+        onFocus={(event) => setFocused(!!event.currentTarget?.matches?.(":focus-visible"))}
+        onBlur={() => setFocused(false)}
+        onPointerDown={() => setFocused(false)}
+        style={({ hovered }) => [
+          styles.tabPress,
+          Platform.OS === "web" && focused && styles.tabFocus,
+          hovered && !active && styles.tabHover,
+        ]}
       >
         <View style={styles.iconWrap}>
           <Feather name={iconName} size={22} color={active ? colors.accentText : colors.textMuted} />
@@ -62,6 +87,7 @@ function TabItem({ route, label, active, onPress, onLongPress }) {
 
 export default function AnimatedTabBar({ state, descriptors, navigation }) {
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const [barWidth, setBarWidth] = useState(0);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
@@ -88,6 +114,7 @@ export default function AnimatedTabBar({ state, descriptors, navigation }) {
   const slotWidth = visibleRoutes.length > 0 ? barWidth / visibleRoutes.length : 0;
 
   const indicatorX = useRef(new Animated.Value(0)).current;
+  const indicatorScaleX = useRef(new Animated.Value(1)).current;
   const hasMeasured = useRef(false);
 
   useEffect(() => {
@@ -96,6 +123,12 @@ export default function AnimatedTabBar({ state, descriptors, navigation }) {
     if (!hasMeasured.current) {
       hasMeasured.current = true;
       indicatorX.setValue(targetX);
+      indicatorScaleX.setValue(1);
+      return;
+    }
+    if (reducedMotion || typeof Animated?.spring !== "function") {
+      indicatorX.setValue(targetX);
+      indicatorScaleX.setValue(1);
       return;
     }
     Animated.spring(indicatorX, {
@@ -104,7 +137,23 @@ export default function AnimatedTabBar({ state, descriptors, navigation }) {
       bounciness: 4,
       useNativeDriver: NATIVE_DRIVER,
     }).start();
-  }, [activeVisibleIndex, slotWidth, indicatorX]);
+    if (typeof Animated?.timing === "function" && typeof Animated?.sequence === "function") {
+      Animated.sequence([
+        Animated.timing(indicatorScaleX, {
+          toValue: 1.12,
+          duration: 75,
+          ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+          useNativeDriver: NATIVE_DRIVER,
+        }),
+        Animated.timing(indicatorScaleX, {
+          toValue: 1,
+          duration: 105,
+          ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+          useNativeDriver: NATIVE_DRIVER,
+        }),
+      ]).start();
+    }
+  }, [activeVisibleIndex, slotWidth, indicatorX, indicatorScaleX, reducedMotion]);
 
   if (Platform.OS === "android" && keyboardOpen) return null;
 
@@ -129,7 +178,7 @@ export default function AnimatedTabBar({ state, descriptors, navigation }) {
               styles.activeIndicatorWrap,
               {
                 width: slotWidth,
-                transform: [{ translateX: indicatorX }],
+                transform: [{ translateX: indicatorX }, { scaleX: indicatorScaleX }],
               },
             ]}
           >
@@ -149,6 +198,7 @@ export default function AnimatedTabBar({ state, descriptors, navigation }) {
               canPreventDefault: true,
             });
             if (!active && !event.defaultPrevented) {
+              triggerTabHaptic();
               navigation.navigate(route.name, route.params);
             }
           };
@@ -164,6 +214,7 @@ export default function AnimatedTabBar({ state, descriptors, navigation }) {
               route={route}
               label={label}
               active={active}
+              reducedMotion={reducedMotion}
               onPress={onPress}
               onLongPress={onLongPress}
             />
@@ -226,6 +277,12 @@ const styles = StyleSheet.create({
   },
   tabHover: {
     backgroundColor: "rgba(255,255,255,0.04)",
+  },
+  tabFocus: {
+    outlineStyle: "solid",
+    outlineWidth: 2,
+    outlineColor: colors.accentText,
+    outlineOffset: -2,
   },
   iconWrap: {
     height: 24,

@@ -303,10 +303,23 @@ export function parseRich(text) {
   return out;
 }
 
+const PLAIN_TEXT_CACHE_MAX = 2000;
+const PLAIN_TEXT_MAX_LEN = 32768;
+const plainTextCache = new Map();
+
 // Texto sin ninguna marca — para previews de una línea, para el contexto
 // que se le manda a la IA, y para comparar contenido "de verdad".
 export function toPlainText(text) {
-  return parseRich(text)
+  const raw = text == null ? "" : String(text);
+  if (raw.length === 0) return "";
+  const canCache = raw.length <= PLAIN_TEXT_MAX_LEN;
+  if (canCache && plainTextCache.has(raw)) {
+    const cached = plainTextCache.get(raw);
+    plainTextCache.delete(raw);
+    plainTextCache.set(raw, cached);
+    return cached;
+  }
+  const result = parseRich(raw)
     .map((block) => {
       if (block.type === "list") return block.items.map(toPlainText).join("\n");
       if (block.type === "formatted") return block.spans.map(span => span.text).join("");
@@ -323,6 +336,13 @@ export function toPlainText(text) {
       return plain.startsWith(IMG_SENTINEL) ? "" : plain;
     })
     .join("\n");
+  if (canCache) {
+    if (plainTextCache.size >= PLAIN_TEXT_CACHE_MAX) {
+      plainTextCache.delete(plainTextCache.keys().next().value);
+    }
+    plainTextCache.set(raw, result);
+  }
+  return result;
 }
 
 // Una imagen dentro de un desplegable también completa una cara, aunque su

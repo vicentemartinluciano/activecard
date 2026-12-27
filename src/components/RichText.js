@@ -4,7 +4,7 @@
 // La forma de cada bloque la decide describeBlock (richhtml.js), la misma que
 // usa el editor — así lo que se ve al estudiar es exactamente lo que se ve al editar.
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { hasMathSyntax, splitMathSegments } from "../lib/mathLatex";
@@ -393,7 +393,7 @@ function RichLineWithMath({ spans, baseStyle, align = "left", flexContainer = fa
 // defaultAlign: alineación de los bloques SIN alineación explícita (el default
 // por cara — el dorso arranca centrado). Las listas nunca heredan el default
 // (siempre a la izquierda).
-export default function RichText({ text, style, containerStyle, defaultAlign = "left" }) {
+function RichText({ text, style, containerStyle, defaultAlign = "left" }) {
   const interactionRef = useContext(StudyInteractionContext);
   const baseSize = StyleSheet.flatten(style)?.fontSize || 16;
   const blocks = useMemo(
@@ -518,6 +518,9 @@ export default function RichText({ text, style, containerStyle, defaultAlign = "
     </View>
   );
 }
+
+const MemoRichText = memo(RichText);
+export { MemoRichText as default };
 
 const styles = StyleSheet.create({
   container: {

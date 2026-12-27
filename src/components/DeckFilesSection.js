@@ -1,9 +1,49 @@
 import Feather from "@expo/vector-icons/Feather";
-import { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { MAX_DECK_FILES, formatFileSize } from "../lib/files";
+import { useReducedMotion } from "./useReducedMotion";
 import { colors, font, spacing } from "../theme";
+
+const NATIVE_DRIVER = Platform.OS !== "web";
+
+function SectionChevron({ expanded, reducedMotion }) {
+  const canAnimate = typeof Animated?.Value === "function";
+  const progress = useRef(canAnimate ? new Animated.Value(expanded ? 1 : 0) : null).current;
+
+  useEffect(() => {
+    if (!canAnimate || !progress) return undefined;
+    const toValue = expanded ? 1 : 0;
+    if (reducedMotion || typeof Animated?.timing !== "function") {
+      progress.setValue(toValue);
+      return undefined;
+    }
+    const anim = Animated.timing(progress, {
+      toValue,
+      duration: 160,
+      ...(Easing?.out ? { easing: Easing.out(Easing.cubic) } : {}),
+      useNativeDriver: NATIVE_DRIVER,
+    });
+    anim.start();
+    return () => anim.stop?.();
+  }, [expanded, reducedMotion, canAnimate, progress]);
+
+  if (!canAnimate || !Animated?.View) {
+    return <Feather name={expanded ? "chevron-down" : "chevron-right"} size={14} color={colors.textMuted} />;
+  }
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        transform: [{ rotate: progress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "90deg"] }) }],
+      }}
+    >
+      <Feather name="chevron-right" size={14} color={colors.textMuted} />
+    </Animated.View>
+  );
+}
 
 function fileIconName(file) {
   if (file?.mime_type?.startsWith("image/")) return "image";
@@ -27,6 +67,7 @@ export default function DeckFilesSection({
   onDelete,
 }) {
   const [expanded, setExpanded] = useState(true);
+  const reducedMotion = useReducedMotion();
   const full = files.length >= maxFiles;
 
   if (!files.length) {
@@ -70,7 +111,7 @@ export default function DeckFilesSection({
           <Text style={styles.headerLabel}>
             ARCHIVOS · {files.length}/{maxFiles}
           </Text>
-          <Feather name={expanded ? "chevron-up" : "chevron-down"} size={14} color={colors.textMuted} />
+          <SectionChevron expanded={expanded} reducedMotion={reducedMotion} />
         </Pressable>
         {onAttach ? (
           <Pressable
