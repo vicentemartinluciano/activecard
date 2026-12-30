@@ -95,7 +95,7 @@ El servidor envía `instructions` durante `initialize` y detalla en `tools/list`
 Usalo solo si necesitás correr el servidor localmente en vez del endpoint OAuth remoto. Ambos modos comparten exactamente el mismo motor (`createBearerActiveCardRemote` en `mcp/src/remoteAuth.ts`), la caché `public.activecard_mcp_cache`, `inFlightRead` y el backoff ante `429/5xx`.
 
 - **Solo `refreshToken` rotatorio:** la sesión guardada en `%APPDATA%\activecard-mcp\session.json` (Windows) o `~/.config/activecard-mcp/session.json` (macOS/Linux) contiene `{ url, userId, email, refreshToken, updatedAt }`.
-- **Resiliencia local:** refresh proactivo antes del vencimiento, reintento único transparente ante `401` y recuperación automática si otro proceso local rotó el `refreshToken` en `session.json` (sin borrar la sesión por errores transitorios de red o `5xx`).
+- **Resiliencia local:** refresh proactivo antes del vencimiento, reintento único transparente ante `401`, bloqueo por archivo (`session.json.lock` con limpieza automática de locks obsoletos) y recuperación automática si otro proceso local rotó el `refreshToken` en `session.json` (sin borrar la sesión por errores transitorios de red o `5xx`).
 
 ### Puesta en marcha local
 

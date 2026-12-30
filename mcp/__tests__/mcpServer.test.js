@@ -15,6 +15,7 @@ import {
   resolveMcpSyncConfig,
   resolveSessionPath,
   saveStoredSession,
+  withSessionFileLock,
 } from "../src/auth";
 import {
   DEFAULT_REMOTE_MCP_URL,
@@ -836,5 +837,49 @@ describe("ActiveCard MCP Server", () => {
     expect(localAntigravityOnly).toContain('"command": "node"');
     expect(localAntigravityOnly).not.toContain("codex");
     expect(localAntigravityOnly).not.toContain("Gemini");
+  });
+
+  test("withSessionFileLock serializa procesos concurrentes y limpia locks obsoletos", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "activecard-mcp-lock-"));
+    const sessionPath = path.join(tmpDir, "session.json");
+    const lockPath = `${sessionPath}.lock`;
+    try {
+      const order = [];
+      let concurrent = 0;
+      let maxConcurrent = 0;
+
+      const taskA = withSessionFileLock(sessionPath, async () => {
+        concurrent += 1;
+        maxConcurrent = Math.max(maxConcurrent, concurrent);
+        order.push("A-start");
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        order.push("A-end");
+        concurrent -= 1;
+      });
+      const taskB = withSessionFileLock(sessionPath, async () => {
+        concurrent += 1;
+        maxConcurrent = Math.max(maxConcurrent, concurrent);
+        order.push("B-start");
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        order.push("B-end");
+        concurrent -= 1;
+      });
+
+      await Promise.all([taskA, taskB]);
+      expect(maxConcurrent).toBe(1);
+      expect(order).toEqual(["A-start", "A-end", "B-start", "B-end"]);
+      expect(fs.existsSync(lockPath)).toBe(false);
+
+      // Lock obsoleto (mtime > 30s atrás) se limpia automáticamente sin bloquear.
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: 99999, createdAt: 0 }), "utf8");
+      const oldTime = new Date(Date.now() - 60_000);
+      fs.utimesSync(lockPath, oldTime, oldTime);
+
+      const recovered = await withSessionFileLock(sessionPath, async () => "ok-stale");
+      expect(recovered).toBe("ok-stale");
+      expect(fs.existsSync(lockPath)).toBe(false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

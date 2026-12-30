@@ -139,6 +139,56 @@ export function clearStoredSession(sessionPath: string): void {
   fs.rmSync(sessionPath, { force: true });
 }
 
+const SESSION_LOCK_STALE_MS = 30_000;
+const SESSION_LOCK_TIMEOUT_MS = 20_000;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function withSessionFileLock<T>(sessionPath: string, fn: () => Promise<T>): Promise<T> {
+  const dir = path.dirname(sessionPath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lockPath = `${sessionPath}.lock`;
+  const deadline = Date.now() + SESSION_LOCK_TIMEOUT_MS;
+
+  while (true) {
+    try {
+      const fd = fs.openSync(lockPath, "wx", 0o600);
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== "EEXIST") throw error;
+
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > SESSION_LOCK_STALE_MS) {
+          fs.rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error(`Tiempo de espera agotado al coordinar la sesión en ${sessionPath}.`);
+      }
+      await sleepMs(50);
+    }
+  }
+
+  try {
+    return await fn();
+  } finally {
+    fs.rmSync(lockPath, { force: true });
+  }
+}
+
 interface AuthTokenPayload {
   access_token?: string;
   refresh_token?: string;
@@ -385,7 +435,11 @@ export async function createAuthenticatedClient(
     if (refreshing) return refreshing;
     const epoch = generation;
     const seedToken = explicitToken || session?.refreshToken || currentRefreshToken || "";
-    refreshing = refreshWithRotationRecovery(seedToken, epoch).finally(() => {
+    const runRefresh = () =>
+      persistOnRefresh && !envRefreshToken
+        ? withSessionFileLock(sessionPath, () => refreshWithRotationRecovery(seedToken, epoch))
+        : refreshWithRotationRecovery(seedToken, epoch);
+    refreshing = runRefresh().finally(() => {
       refreshing = null;
     });
     return refreshing;
