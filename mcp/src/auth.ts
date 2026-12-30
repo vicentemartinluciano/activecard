@@ -1,12 +1,13 @@
 import { Buffer } from "node:buffer";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
-import { createSyncRemote, PUBLIC_KEY, SYNC_URL } from "../../src/lib/syncRemote";
-import { createBearerActiveCardRemote } from "./remoteAuth";
+import { PUBLIC_KEY, SYNC_URL } from "../../src/lib/syncRemote";
+import { createBearerActiveCardRemote, createRemoteUserCache } from "./remoteAuth";
+import type { ActiveCardRemoteLike } from "./store";
 import type { SyncRemoteInstance } from "./types";
 
 export interface StoredMcpSession {
@@ -138,8 +139,32 @@ export function clearStoredSession(sessionPath: string): void {
   fs.rmSync(sessionPath, { force: true });
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  return createHash("sha256").update(text, "utf8").digest("hex");
+interface AuthTokenPayload {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  user?: {
+    id?: string;
+    email?: string;
+    email_confirmed_at?: string | null;
+    is_anonymous?: boolean;
+  };
+}
+
+interface ActiveLocalSession {
+  userId: string;
+  email: string;
+  accessToken: string;
+  refreshToken: string;
+  expiresAtMs: number;
+}
+
+class AuthHttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
 export async function createAuthenticatedClient(
@@ -148,9 +173,12 @@ export async function createAuthenticatedClient(
     fetch?: typeof fetch;
     sessionPath?: string;
     requireSession?: boolean;
+    concurrency?: number;
+    retryBaseDelayMs?: number;
   } = {}
 ) {
   const env = options.env || process.env;
+  const fetcher = options.fetch || globalThis.fetch;
   const config = resolveMcpSyncConfig(env);
   const sessionPath = resolveSessionPath(env, options.sessionPath);
   const stored = loadStoredSession(sessionPath);
@@ -164,35 +192,287 @@ export async function createAuthenticatedClient(
   const persistOnRefresh = Boolean(stored) || !envRefreshToken || Boolean(env.ACTIVECARD_SESSION_PATH?.trim());
 
   let currentRefreshToken: string | null = envRefreshToken || stored?.refreshToken || null;
+  let session: ActiveLocalSession | null = null;
+  let generation = 0;
+  let refreshing: Promise<{ id: string; email: string }> | null = null;
+  const userCache = createRemoteUserCache();
+  let bearerRemote: ActiveCardRemoteLike | null = null;
+  let bearerRemoteOwner: string | null = null;
 
-  const remote = (createSyncRemote as unknown as (opts: Record<string, unknown>) => SyncRemoteInstance)({
-    url: config.url,
-    publicKey: config.publicKey,
-    fetcher: options.fetch || globalThis.fetch,
-    hash: sha256Hex,
-    uuid: () => randomUUID(),
-    store: {
-      readRememberSession: async () => true,
-      readRefreshToken: async () => currentRefreshToken,
-      saveRefreshToken: async (token: string | null) => {
-        currentRefreshToken = token;
-      },
-    },
-    async onSession(info: { userId: string; email: string; refreshToken: string } | null) {
-      if (!info) {
-        if (persistOnRefresh) clearStoredSession(sessionPath);
-        return;
+  function readDiskRefreshToken(expectedUserId?: string): string | null {
+    if (!persistOnRefresh) return null;
+    try {
+      const disk = loadStoredSession(sessionPath);
+      if (!disk || disk.url !== config.url) return null;
+      if (expectedUserId && disk.userId !== expectedUserId) return null;
+      return disk.refreshToken;
+    } catch {
+      return null;
+    }
+  }
+
+  async function authFetchJson(
+    apiPath: string,
+    opts: { body?: unknown; accessToken?: string; timeoutMs?: number } = {}
+  ): Promise<{ ok: boolean; status: number; data: unknown }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 20_000);
+    try {
+      const response = await fetcher(`${config.url}${apiPath}`, {
+        method: "POST",
+        signal: controller.signal,
+        redirect: "error",
+        headers: {
+          apikey: config.publicKey,
+          "Content-Type": "application/json",
+          ...(opts.accessToken ? { Authorization: `Bearer ${opts.accessToken}` } : {}),
+        },
+        body: JSON.stringify(opts.body ?? {}),
+      });
+      const data = await response.json().catch(() => null);
+      return { ok: response.ok, status: response.status, data };
+    } catch (error) {
+      if (error instanceof TypeError || (error as Error)?.name === "AbortError") {
+        throw Object.assign(new Error("Sin conexión con Supabase. Reintentá en unos segundos."), {
+          retryable: true,
+        });
       }
-      if (!persistOnRefresh) return;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function ensureBearerRemote(userId: string, email: string): ActiveCardRemoteLike {
+    if (!bearerRemote || bearerRemoteOwner !== userId) {
+      if (bearerRemoteOwner && bearerRemoteOwner !== userId) {
+        userCache.checkpoint = null;
+        userCache.knownBlobs.clear();
+        userCache.cachedBlobs.clear();
+        userCache.inFlightRead = null;
+      }
+      bearerRemoteOwner = userId;
+      bearerRemote = createBearerActiveCardRemote({
+        config,
+        userId,
+        email,
+        getAccessToken,
+        fetchImpl: fetcher,
+        concurrency: options.concurrency,
+        retryBaseDelayMs: options.retryBaseDelayMs,
+        userCache,
+      });
+    }
+    return bearerRemote;
+  }
+
+  async function acceptSession(raw: unknown, epoch: number): Promise<{ id: string; email: string }> {
+    const data = raw as AuthTokenPayload | null;
+    if (
+      !data?.refresh_token ||
+      !data?.access_token ||
+      !data.user?.id ||
+      !data.user.email_confirmed_at ||
+      data.user.is_anonymous
+    ) {
+      throw new Error("Usá tu cuenta privada confirmada de REANCLA.");
+    }
+
+    const accessRes = await authFetchJson("/rest/v1/rpc/activecard_access", {
+      accessToken: data.access_token,
+      body: {},
+    });
+    if (!accessRes.ok) {
+      if (accessRes.status === 401 || accessRes.status === 403) {
+        throw new AuthHttpError("Esta cuenta no tiene habilitado el acceso privado a ActiveCard.", accessRes.status);
+      }
+      throw new Error("No pudimos verificar el acceso privado de ActiveCard temporalmente.");
+    }
+    if (accessRes.data !== true) {
+      throw new AuthHttpError("Esta cuenta no tiene habilitado el acceso privado a ActiveCard.", 403);
+    }
+    if (epoch !== generation) {
+      throw new Error("La sesión cambió. Volvé a conectar la cuenta.");
+    }
+
+    const userId = data.user.id;
+    const email = data.user.email || "";
+    const refreshToken = data.refresh_token;
+    if (persistOnRefresh) {
       saveStoredSession(sessionPath, {
         url: config.url,
-        userId: info.userId,
-        email: info.email,
-        refreshToken: info.refreshToken,
+        userId,
+        email,
+        refreshToken,
         updatedAt: new Date().toISOString(),
       });
+    }
+    if (epoch !== generation) {
+      throw new Error("La sesión cambió.");
+    }
+
+    currentRefreshToken = refreshToken;
+    session = {
+      userId,
+      email,
+      accessToken: data.access_token,
+      refreshToken,
+      expiresAtMs: Date.now() + Math.max(0, Number(data.expires_in || 3600)) * 1000,
+    };
+    ensureBearerRemote(userId, email);
+    return { id: userId, email };
+  }
+
+  async function refreshWithRotationRecovery(
+    initialToken: string,
+    epoch: number
+  ): Promise<{ id: string; email: string }> {
+    const expectedUserId = session?.userId || stored?.userId;
+    const preDiskToken = readDiskRefreshToken(expectedUserId);
+    const firstToken = preDiskToken && preDiskToken !== initialToken ? preDiskToken : initialToken;
+
+    if (!firstToken) {
+      throw new Error(
+        `No hay una sesión conectada para ActiveCard MCP (${sessionPath}). Ejecutá "npm run mcp:login" para iniciar sesión con tu cuenta.`
+      );
+    }
+
+    const attemptRefresh = (token: string) =>
+      authFetchJson("/auth/v1/token?grant_type=refresh_token", {
+        body: { refresh_token: token },
+      });
+
+    let res = await attemptRefresh(firstToken);
+    if (res.ok) {
+      return await acceptSession(res.data, epoch);
+    }
+
+    if (res.status !== 400 && res.status !== 401) {
+      // Error transitorio (5xx, etc.): nunca borrar session.json.
+      throw new Error("No pudimos renovar la sesión en Supabase temporalmente. Reintentá en unos segundos.");
+    }
+
+    let failedToken = firstToken;
+    const postDiskToken = readDiskRefreshToken(expectedUserId);
+    if (postDiskToken && postDiskToken !== firstToken) {
+      failedToken = postDiskToken;
+      res = await attemptRefresh(postDiskToken);
+      if (res.ok) {
+        return await acceptSession(res.data, epoch);
+      }
+      if (res.status !== 400 && res.status !== 401) {
+        throw new Error("No pudimos renovar la sesión en Supabase temporalmente. Reintentá en unos segundos.");
+      }
+    }
+
+    if (epoch === generation) {
+      session = null;
+      currentRefreshToken = null;
+      if (persistOnRefresh) {
+        const latestDiskToken = readDiskRefreshToken(expectedUserId);
+        if (!latestDiskToken || latestDiskToken === failedToken) {
+          clearStoredSession(sessionPath);
+        }
+      }
+    }
+    throw new AuthHttpError(
+      'La sesión venció o no tiene acceso. Ejecutá "npm run mcp:login" nuevamente.',
+      res.status
+    );
+  }
+
+  async function refresh(explicitToken?: string): Promise<{ id: string; email: string }> {
+    if (refreshing) return refreshing;
+    const epoch = generation;
+    const seedToken = explicitToken || session?.refreshToken || currentRefreshToken || "";
+    refreshing = refreshWithRotationRecovery(seedToken, epoch).finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  }
+
+  async function getAccessToken(forceRefresh = false): Promise<string> {
+    if (!session) {
+      throw new Error(
+        `No hay una sesión conectada para ActiveCard MCP (${sessionPath}). Ejecutá "npm run mcp:login" para iniciar sesión con tu cuenta.`
+      );
+    }
+    if (forceRefresh || session.expiresAtMs <= Date.now() + 60_000) {
+      await refresh(session.refreshToken);
+    }
+    if (!session) {
+      throw new Error("La sesión se cerró.");
+    }
+    return session.accessToken;
+  }
+
+  const remote: SyncRemoteInstance = {
+    async login(email, password) {
+      const epoch = ++generation;
+      session = null;
+      currentRefreshToken = null;
+      bearerRemote = null;
+      bearerRemoteOwner = null;
+      userCache.checkpoint = null;
+      userCache.knownBlobs.clear();
+      userCache.cachedBlobs.clear();
+      userCache.inFlightRead = null;
+
+      const res = await authFetchJson("/auth/v1/token?grant_type=password", {
+        body: { email: email.trim(), password },
+      });
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 401) {
+          throw new AuthHttpError("No pudimos iniciar sesión. Revisá tu correo y contraseña de REANCLA.", res.status);
+        }
+        throw new Error("No pudimos iniciar sesión en Supabase temporalmente. Reintentá en unos segundos.");
+      }
+      return await acceptSession(res.data, epoch);
     },
-  });
+
+    async restore() {
+      const token = currentRefreshToken || readDiskRefreshToken(stored?.userId);
+      if (!token) return null;
+      return await refresh(token);
+    },
+
+    async logout() {
+      generation += 1;
+      session = null;
+      currentRefreshToken = null;
+      bearerRemote = null;
+      bearerRemoteOwner = null;
+      userCache.checkpoint = null;
+      userCache.knownBlobs.clear();
+      userCache.cachedBlobs.clear();
+      userCache.inFlightRead = null;
+      if (persistOnRefresh) clearStoredSession(sessionPath);
+    },
+
+    getSession() {
+      return session ? { userId: session.userId, email: session.email } : null;
+    },
+
+    async read(progress, checkpoint = null) {
+      if (!session) {
+        throw new Error(
+          `No hay una sesión conectada para ActiveCard MCP (${sessionPath}). Ejecutá "npm run mcp:login" para iniciar sesión con tu cuenta.`
+        );
+      }
+      const activeRemote = ensureBearerRemote(session.userId, session.email);
+      return await activeRemote.read(progress, checkpoint);
+    },
+
+    async commit(document, revision) {
+      if (!session) {
+        throw new Error(
+          `No hay una sesión conectada para ActiveCard MCP (${sessionPath}). Ejecutá "npm run mcp:login" para iniciar sesión con tu cuenta.`
+        );
+      }
+      const activeRemote = ensureBearerRemote(session.userId, session.email);
+      return await activeRemote.commit(document, revision);
+    },
+  };
 
   if (currentRefreshToken) {
     await remote.restore();
@@ -358,83 +638,9 @@ export async function runCliStatus(
 export async function runCliWarmCache(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; sessionPath?: string } = {}
 ) {
-  const env = options.env || process.env;
-  const fetcher = options.fetch || globalThis.fetch;
-  const config = resolveMcpSyncConfig(env);
-  const sessionPath = resolveSessionPath(env, options.sessionPath);
-  const stored = loadStoredSession(sessionPath);
-  if (stored && stored.url !== config.url) {
-    throw new Error(
-      `La sesión guardada en ${sessionPath} pertenece a otro proyecto Supabase (${stored.url}).`
-    );
-  }
-  const envRefreshToken = env.ACTIVECARD_REFRESH_TOKEN?.trim() || "";
-  const refreshToken = envRefreshToken || stored?.refreshToken || "";
-  if (!refreshToken) {
-    throw new Error(
-      `No hay una sesión conectada para ActiveCard MCP (${sessionPath}). Ejecutá "npm run mcp:login" para iniciar sesión.`
-    );
-  }
-
-  const refreshRes = await fetcher(`${config.url}/auth/v1/token?grant_type=refresh_token`, {
-    method: "POST",
-    headers: {
-      apikey: config.publicKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ refresh_token: refreshToken }),
-  });
-  const refreshData = (await refreshRes.json().catch(() => null)) as {
-    access_token?: string;
-    refresh_token?: string;
-    user?: { id?: string; email?: string; email_confirmed_at?: string | null; is_anonymous?: boolean };
-  } | null;
-
-  if (
-    !refreshRes.ok ||
-    !refreshData?.access_token ||
-    !refreshData?.refresh_token ||
-    !refreshData.user?.id ||
-    !refreshData.user.email_confirmed_at ||
-    refreshData.user.is_anonymous
-  ) {
-    throw new Error('La sesión local venció o no tiene acceso. Ejecutá "npm run mcp:login" nuevamente.');
-  }
-
-  const shouldPersist = Boolean(stored) || !envRefreshToken || Boolean(env.ACTIVECARD_SESSION_PATH?.trim());
-  if (shouldPersist) {
-    saveStoredSession(sessionPath, {
-      url: config.url,
-      userId: refreshData.user.id,
-      email: refreshData.user.email || stored?.email || "",
-      refreshToken: refreshData.refresh_token,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  const accessRes = await fetcher(`${config.url}/rest/v1/rpc/activecard_access`, {
-    method: "POST",
-    headers: {
-      apikey: config.publicKey,
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${refreshData.access_token}`,
-    },
-    body: "{}",
-  });
-  const allowed = accessRes.ok ? await accessRes.json().catch(() => null) : null;
-  if (allowed !== true) {
-    throw new Error("Esta cuenta no tiene habilitado el acceso privado a ActiveCard.");
-  }
-
-  const remote = createBearerActiveCardRemote({
-    config,
-    accessToken: refreshData.access_token,
-    userId: refreshData.user.id,
-    email: refreshData.user.email || stored?.email || "",
-    fetchImpl: fetcher,
-    concurrency: 4,
-  });
-  const snapshot = await remote.read();
+  const auth = await createAuthenticatedClient({ ...options, requireSession: true, concurrency: 4 });
+  const session = auth.getSession();
+  const snapshot = await auth.remote.read();
   const doc = snapshot.document;
   const counts = {
     folders: Object.keys(doc.folders).length,
@@ -443,11 +649,11 @@ export async function runCliWarmCache(
     notes: Object.keys(doc.notes).length,
   };
   process.stderr.write(
-    `Caché MCP poblada para ${refreshData.user.email || "(sin email)"} (${refreshData.user.id}).\nRevisión: ${snapshot.revision}\nBiblioteca: ${counts.folders} carpetas, ${counts.decks} mazos, ${counts.cards} tarjetas, ${counts.notes} notas\n`
+    `Caché MCP poblada para ${session?.email || "(sin email)"} (${session?.userId}).\nRevisión: ${snapshot.revision}\nBiblioteca: ${counts.folders} carpetas, ${counts.decks} mazos, ${counts.cards} tarjetas, ${counts.notes} notas\n`
   );
   return {
     revision: snapshot.revision,
-    userId: refreshData.user.id,
+    userId: session?.userId || "",
     counts,
   };
 }

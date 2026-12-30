@@ -78,6 +78,7 @@
     "editor:build": "node scripts/build-editor.mjs",
     "mcp:build": "node scripts/build-mcp.mjs",
     "mcp:build:edge": "node scripts/build-mcp-edge.mjs",
+    "mcp:config": "node mcp/dist/server.mjs config",
     "mcp:login": "node mcp/dist/server.mjs login",
     "mcp:status": "node mcp/dist/server.mjs status",
     "mcp:logout": "node mcp/dist/server.mjs logout"

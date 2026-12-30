@@ -1,15 +1,32 @@
 /** @jest-environment node */
 import { Buffer } from "node:buffer";
+import { createHash, webcrypto } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { emptyDocument, validateDocument } from "../../src/lib/syncDocument";
+import { canonical, COLUMNS, emptyDocument, validateDocument } from "../../src/lib/syncDocument";
+import { splitText } from "../../src/lib/syncRemote";
 import { newCardState } from "../../src/lib/scheduler";
 import { createMcpServer } from "../src/protocol";
-import { loadStoredSession, resolveMcpSyncConfig, resolveSessionPath, saveStoredSession } from "../src/auth";
+import {
+  createAuthenticatedClient,
+  loadStoredSession,
+  resolveMcpSyncConfig,
+  resolveSessionPath,
+  saveStoredSession,
+} from "../src/auth";
+import {
+  DEFAULT_REMOTE_MCP_URL,
+  buildMcpClientConfigs,
+  formatMcpConfigOutput,
+} from "../src/configSnippet";
 import { createActiveCardStore } from "../src/store";
 import { createActiveCardTools } from "../src/tools";
+
+if (!globalThis.crypto || !globalThis.crypto.subtle) {
+  Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+}
 
 function createMemoryRemote({ userId = "user-1", email = "martin@example.test", initialDoc = null } = {}) {
   let revision = initialDoc ? 1 : 0;
@@ -544,5 +561,280 @@ describe("ActiveCard MCP Server", () => {
     expect(dPaused.changed).toBe(true);
     expect(remote.peek().document.decks.d1.priority).toBe(0);
     expect(remote.peek().document.decks.d1.folder_id).toBeNull();
+  });
+
+  test("createAuthenticatedClient reutiliza activecard_mcp_cache (0 GETs a Storage), refresca 401 y recupera rotación concurrente", async () => {
+    const LINK_TABLES = new Set(["deck_tags", "note_decks", "note_folders", "note_tags"]);
+    const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+    const buildManifestAndBlobs = (doc) => {
+      const blobs = new Map();
+      const entries = [];
+      for (const table of [...Object.keys(COLUMNS), ...LINK_TABLES]) {
+        const rows = LINK_TABLES.has(table)
+          ? table === "deck_tags" || doc[table].length > 0
+            ? [["links", doc[table]]]
+            : []
+          : Object.entries(doc[table]).sort(([a], [b]) => a.localeCompare(b));
+        for (const [id, row] of rows) {
+          const text = canonical(row);
+          const hashes = splitText(text).map((part) => {
+            const h = sha256(part);
+            blobs.set(h, part);
+            return h;
+          });
+          entries.push([table, id, hashes]);
+        }
+      }
+      return { manifest: { schema: 1, entries }, blobs };
+    };
+
+    const makeFixtureDoc = (deckName) => {
+      const doc = emptyDocument();
+      doc.decks.d1 = { name: deckName, created_at: "2026-12-01T10:00:00Z", priority: 100, icon: null, folder_id: null };
+      return validateDocument(doc);
+    };
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "activecard-mcp-unified-"));
+    const sessionPath = path.join(tmpDir, "session.json");
+    const supaUrl = "https://example.supabase.co";
+    const userId = "user-unified";
+    const email = "martin@example.test";
+
+    try {
+      const docRev1 = makeFixtureDoc("Inicial");
+      const docRev2 = makeFixtureDoc("Actualizado");
+      let syncState = { revision: 1, ...buildManifestAndBlobs(docRev1) };
+      let cacheRow = { owner_id: userId, revision: 1, document: structuredClone(docRev1) };
+      let storageGets = 0;
+      let validRefreshTokens = new Map([["rt-1", "rt-2"]]);
+      let tokenCounter = 0;
+      let expireNextSyncCallWith401 = false;
+      let nextRefreshStatus = null;
+      let nextExpiresIn = 3600;
+      let onRefreshCalled = null;
+
+      saveStoredSession(sessionPath, {
+        url: supaUrl,
+        userId,
+        email,
+        refreshToken: "rt-1",
+        updatedAt: "2026-12-29T00:00:00.000Z",
+      });
+
+      const mockFetch = async (url, init = {}) => {
+        const u = new URL(url);
+        const method = (init.method || "GET").toUpperCase();
+        const authHeader = String(init.headers?.Authorization || "");
+
+        if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "refresh_token") {
+          const body = JSON.parse(init.body || "{}");
+          if (onRefreshCalled) {
+            const fn = onRefreshCalled;
+            onRefreshCalled = null;
+            fn(body.refresh_token);
+          }
+          if (nextRefreshStatus !== null) {
+            const status = nextRefreshStatus;
+            nextRefreshStatus = null;
+            return new Response(JSON.stringify({ message: "temp_error" }), { status });
+          }
+          const nextRt = validRefreshTokens.get(body.refresh_token);
+          if (!nextRt) {
+            return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
+          }
+          tokenCounter += 1;
+          validRefreshTokens.delete(body.refresh_token);
+          validRefreshTokens.set(nextRt, `rt-next-${tokenCounter + 1}`);
+          const expiresIn = nextExpiresIn;
+          nextExpiresIn = 3600;
+          return new Response(
+            JSON.stringify({
+              access_token: `at-${tokenCounter}`,
+              refresh_token: nextRt,
+              expires_in: expiresIn,
+              user: { id: userId, email, email_confirmed_at: "2026-10-01T00:00:00Z", is_anonymous: false },
+            }),
+            { status: 200 }
+          );
+        }
+
+        if (u.pathname === "/rest/v1/rpc/activecard_access") {
+          return new Response(JSON.stringify(true), { status: 200 });
+        }
+
+        if (u.pathname === "/rest/v1/activecard_mcp_cache") {
+          if (method === "GET") {
+            return new Response(JSON.stringify(cacheRow ? [structuredClone(cacheRow)] : []), { status: 200 });
+          }
+          if (method === "POST") {
+            const body = JSON.parse(init.body || "{}");
+            cacheRow = { owner_id: userId, revision: body.revision, document: structuredClone(body.document) };
+            return new Response(null, { status: 201 });
+          }
+        }
+
+        if (u.pathname === "/rest/v1/activecard_sync") {
+          if (expireNextSyncCallWith401) {
+            expireNextSyncCallWith401 = false;
+            return new Response(JSON.stringify({ message: "jwt expired" }), { status: 401 });
+          }
+          expect(authHeader).toMatch(/^Bearer at-\d+$/);
+          const select = u.searchParams.get("select") || "";
+          if (select === "revision") {
+            return new Response(JSON.stringify([{ revision: syncState.revision }]), { status: 200 });
+          }
+          return new Response(
+            JSON.stringify([{ revision: syncState.revision, manifest: structuredClone(syncState.manifest) }]),
+            { status: 200 }
+          );
+        }
+
+        if (u.pathname.startsWith("/storage/v1/object/authenticated/activecard-private/")) {
+          storageGets += 1;
+          const hash = u.pathname.split("/").pop();
+          const blob = syncState.blobs.get(hash);
+          if (blob === undefined) return new Response(JSON.stringify({ message: "not_found" }), { status: 404 });
+          return new Response(blob, { status: 200 });
+        }
+
+        if (u.pathname.startsWith("/storage/v1/object/activecard-private/")) {
+          const hash = u.pathname.split("/").pop();
+          syncState.blobs.set(hash, String(init.body || ""));
+          return new Response(JSON.stringify({ Key: hash }), { status: 200 });
+        }
+
+        if (u.pathname === "/rest/v1/rpc/activecard_commit") {
+          const body = JSON.parse(init.body || "{}");
+          if (body.p_expected_revision !== syncState.revision) {
+            return new Response(JSON.stringify({ ok: false, revision: syncState.revision }), { status: 200 });
+          }
+          syncState.revision += 1;
+          syncState.manifest = body.p_manifest;
+          return new Response(JSON.stringify({ ok: true, revision: syncState.revision }), { status: 200 });
+        }
+
+        throw new Error(`Unexpected mock request: ${method} ${url}`);
+      };
+
+      const env = {
+        ACTIVECARD_SUPABASE_URL: supaUrl,
+        ACTIVECARD_SUPABASE_KEY: "sb_publishable_test",
+      };
+
+      // 1) Cache hit desde activecard_mcp_cache -> 0 GETs a Storage
+      const client = await createAuthenticatedClient({ env, sessionPath, fetch: mockFetch, retryBaseDelayMs: 0 });
+      const snap1 = await client.remote.read();
+      expect(snap1.revision).toBe(1);
+      expect(snap1.document.decks.d1.name).toBe("Inicial");
+      expect(storageGets).toBe(0);
+
+      // 2) Delta sync rev 1 -> 2 actualiza activecard_mcp_cache (solo 1 blob nuevo)
+      syncState = { revision: 2, ...buildManifestAndBlobs(docRev2) };
+      const snap2 = await client.remote.read();
+      expect(snap2.revision).toBe(2);
+      expect(snap2.document.decks.d1.name).toBe("Actualizado");
+      expect(cacheRow.revision).toBe(2);
+      expect(cacheRow.document.decks.d1.name).toBe("Actualizado");
+      expect(storageGets).toBe(1);
+
+      // 3) Commit actualiza activecard_mcp_cache
+      const docRev3 = structuredClone(snap2.document);
+      docRev3.decks.d1.name = "DesdeCommit";
+      const commitRes = await client.remote.commit(docRev3, 2);
+      expect(commitRes).toEqual({ ok: true, revision: 3 });
+      expect(cacheRow.revision).toBe(3);
+      expect(cacheRow.document.decks.d1.name).toBe("DesdeCommit");
+
+      // 4) Auto-refresh transparente ante HTTP 401
+      const beforeCounter = tokenCounter;
+      expireNextSyncCallWith401 = true;
+      const snapAfter401 = await client.remote.read();
+      expect(snapAfter401.revision).toBe(3);
+      expect(tokenCounter).toBe(beforeCounter + 1);
+
+      // 5) Recuperación de refreshToken rotado concurrentemente en disco (sin borrar session.json)
+      const currentRt = loadStoredSession(sessionPath).refreshToken;
+      const rotatedByOtherProcess = "rt-other-process";
+      validRefreshTokens.delete(currentRt);
+      validRefreshTokens.set(rotatedByOtherProcess, "rt-after-other");
+      onRefreshCalled = (attemptedToken) => {
+        if (attemptedToken === currentRt) {
+          saveStoredSession(sessionPath, {
+            url: supaUrl,
+            userId,
+            email,
+            refreshToken: rotatedByOtherProcess,
+            updatedAt: "2026-12-29T01:00:00.000Z",
+          });
+        }
+      };
+      // Forzamos que un 401 dispare refresh usando el token viejo que otro proceso ya rotó
+      const beforeRotCounter = tokenCounter;
+      expireNextSyncCallWith401 = true;
+      const snapAfterRotation = await client.remote.read();
+      expect(snapAfterRotation.revision).toBe(3);
+      expect(tokenCounter).toBe(beforeRotCounter + 1);
+      expect(loadStoredSession(sessionPath).refreshToken).toBe("rt-after-other");
+
+      // 6) Refresh proactivo cuando accessToken está próximo a vencer (expires_in <= 60s)
+      nextExpiresIn = 10;
+      const clientShort = await createAuthenticatedClient({ env, sessionPath, fetch: mockFetch, retryBaseDelayMs: 0 });
+      const beforeShortCounter = tokenCounter;
+      const snapShort = await clientShort.remote.read();
+      expect(snapShort.revision).toBe(3);
+      expect(tokenCounter).toBe(beforeShortCounter + 1);
+
+      // 7) Error transitorio 503 durante refresh NO borra session.json
+      const savedRtBefore503 = loadStoredSession(sessionPath).refreshToken;
+      nextRefreshStatus = 503;
+      await expect(
+        createAuthenticatedClient({ env, sessionPath, fetch: mockFetch, retryBaseDelayMs: 0 })
+      ).rejects.toThrow(/temporalmente/i);
+      expect(loadStoredSession(sessionPath)).not.toBeNull();
+      expect(loadStoredSession(sessionPath).refreshToken).toBe(savedRtBefore503);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("buildMcpClientConfigs y formatMcpConfigOutput generan modo remoto (1 URL) y local portable con node", () => {
+    const remote = buildMcpClientConfigs({ mode: "remote" });
+    expect(remote.antigravity).toEqual({
+      mcpServers: {
+        activecard: {
+          serverUrl: DEFAULT_REMOTE_MCP_URL,
+        },
+      },
+    });
+    expect(remote.codexToml).toBe(`[mcp_servers.activecard]\nurl = "${DEFAULT_REMOTE_MCP_URL}"`);
+    expect(remote.gemini).toEqual({ url: DEFAULT_REMOTE_MCP_URL, clientId: "", clientSecret: "" });
+
+    const remoteText = formatMcpConfigOutput({ mode: "remote", client: "all" });
+    expect(remoteText).toContain(DEFAULT_REMOTE_MCP_URL);
+    expect(remoteText).toContain("serverUrl");
+    expect(remoteText).not.toMatch(/WinGet/i);
+
+    const localEntry = "C:\\dev\\ActiveCard\\mcp\\dist\\server.mjs";
+    const local = buildMcpClientConfigs({ mode: "local", serverEntryPath: localEntry });
+    expect(local.antigravity).toEqual({
+      mcpServers: {
+        activecard: {
+          command: "node",
+          args: [localEntry],
+        },
+      },
+    });
+    expect(local.codexToml).toContain('command = "node"');
+    expect(local.codexToml).not.toMatch(/WinGet|node-v\d/i);
+    expect(local.codexToml).toContain(JSON.stringify(localEntry));
+
+    const localAntigravityOnly = formatMcpConfigOutput({
+      mode: "local",
+      client: "antigravity",
+      serverEntryPath: localEntry,
+    });
+    expect(localAntigravityOnly).toContain('"command": "node"');
+    expect(localAntigravityOnly).not.toContain("codex");
+    expect(localAntigravityOnly).not.toContain("Gemini");
   });
 });

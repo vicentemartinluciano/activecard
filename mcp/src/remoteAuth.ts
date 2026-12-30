@@ -262,7 +262,8 @@ function parseRetryDelayMs(
 
 export function createBearerActiveCardRemote(options: {
   config: RemoteSyncConfig;
-  accessToken: string;
+  accessToken?: string;
+  getAccessToken?: (forceRefresh?: boolean) => Promise<string>;
   userId: string;
   email: string;
   fetchImpl?: typeof fetch;
@@ -270,7 +271,16 @@ export function createBearerActiveCardRemote(options: {
   retryBaseDelayMs?: number;
   userCache?: RemoteUserCache;
 }): ActiveCardRemoteLike {
-  const { config, accessToken, userId, email } = options;
+  const { config, userId, email } = options;
+  const staticAccessToken = options.accessToken;
+  const getAccessToken = options.getAccessToken;
+  if (!staticAccessToken && !getAccessToken) {
+    throw new Error("createBearerActiveCardRemote requiere accessToken o getAccessToken.");
+  }
+  const resolveAccessToken = async (forceRefresh = false): Promise<string> => {
+    if (getAccessToken) return await getAccessToken(forceRefresh);
+    return staticAccessToken!;
+  };
   const fetcher = options.fetchImpl || fetch;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_READ_CONCURRENCY);
   const retryBaseDelayMs = Math.max(0, options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_MS);
@@ -322,8 +332,10 @@ export function createBearerActiveCardRemote(options: {
     const { body, method = "GET", text = false, existing = false } = opts;
     const isIdempotentStoragePost = method === "POST" && path.startsWith(`/storage/v1/object/${BUCKET}/`);
     const maxAttempts = method === "GET" ? 6 : isIdempotentStoragePost ? 4 : 1;
+    let retriedAuth = false;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       await waitForCooldown();
+      const token = await resolveAccessToken(false);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 20_000);
       try {
@@ -333,7 +345,7 @@ export function createBearerActiveCardRemote(options: {
           redirect: "error",
           headers: {
             apikey: config.publicKey,
-            Authorization: `Bearer ${accessToken}`,
+            Authorization: `Bearer ${token}`,
             ...(body !== undefined ? { "Content-Type": text ? "text/plain; charset=utf-8" : "application/json" } : {}),
           },
           ...(body !== undefined ? { body: text ? String(body) : JSON.stringify(body) } : {}),
@@ -346,6 +358,13 @@ export function createBearerActiveCardRemote(options: {
             code?: unknown;
             message?: unknown;
           } | null;
+        }
+
+        if (response.status === 401 && getAccessToken && !retriedAuth) {
+          retriedAuth = true;
+          await resolveAccessToken(true);
+          attempt -= 1;
+          continue;
         }
 
         if (existing && [400, 409].includes(response.status)) {
@@ -484,6 +503,7 @@ export function createBearerActiveCardRemote(options: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
+      const token = await resolveAccessToken(false);
       const response = await fetcher(
         `${config.url}/rest/v1/activecard_mcp_cache?owner_id=eq.${encodeURIComponent(userId)}&select=revision,document`,
         {
@@ -492,7 +512,7 @@ export function createBearerActiveCardRemote(options: {
           redirect: "error",
           headers: {
             apikey: config.publicKey,
-            Authorization: `Bearer ${accessToken}`,
+            Authorization: `Bearer ${token}`,
           },
         }
       );
@@ -516,13 +536,14 @@ export function createBearerActiveCardRemote(options: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12_000);
     try {
+      const token = await resolveAccessToken(false);
       await fetcher(`${config.url}/rest/v1/activecard_mcp_cache?on_conflict=owner_id`, {
         method: "POST",
         signal: controller.signal,
         redirect: "error",
         headers: {
           apikey: config.publicKey,
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
           Prefer: "resolution=merge-duplicates,return=minimal",
         },
